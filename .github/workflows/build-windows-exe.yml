@@ -38,7 +38,7 @@ jobs:
 
       - name: 编译单文件 EXE（含管理员 UAC 清单）
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --uac-admin --name "Windows远程桌面工具" app.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --uac-admin --icon "assets/app.ico" --add-data "assets/app.ico;assets" --name "Windows远程桌面工具" app.py
 
       - name: 上传 EXE 构建产物
         uses: actions/upload-artifact@v4

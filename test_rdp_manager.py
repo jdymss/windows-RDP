@@ -66,6 +66,7 @@ class TestRdpOperationsMocked(unittest.TestCase):
     @patch("rdp_manager._read_reg_dword")
     @patch("rdp_manager.is_port_listening", return_value=True)
     @patch("rdp_manager.get_termservice_status", return_value=("RUNNING", "AUTO"))
+    @patch("rdp_manager.is_firewall_enabled", return_value=True)
     @patch("rdp_manager.check_firewall_port_allowed", return_value=True)
     @patch("rdp_manager.get_domain_info", return_value=(True, "CORP.LOCAL"))
     @patch("rdp_manager.get_rdp_group_members", return_value=["CORP\\zhangsan"])
@@ -76,6 +77,7 @@ class TestRdpOperationsMocked(unittest.TestCase):
         _mock_members,
         _mock_domain,
         _mock_fw,
+        _mock_fw_enabled,
         _mock_svc,
         _mock_listen,
         mock_reg,
@@ -93,6 +95,7 @@ class TestRdpOperationsMocked(unittest.TestCase):
         self.assertEqual(st.port, 33890)
         self.assertTrue(st.port_listening)
         self.assertEqual(st.service_state, "RUNNING")
+        self.assertTrue(st.firewall_enabled)
         self.assertTrue(st.firewall_allowed)
         self.assertTrue(st.is_domain_joined)
         self.assertEqual(st.domain_name, "CORP.LOCAL")
@@ -106,10 +109,12 @@ class TestRdpOperationsMocked(unittest.TestCase):
     @patch("rdp_manager._write_reg_dword")
     @patch("rdp_manager._run_cmd")
     @patch("rdp_manager.get_termservice_status", return_value=("RUNNING", "AUTO"))
+    @patch("rdp_manager.is_firewall_enabled", return_value=True)
     @patch("rdp_manager.time.sleep", return_value=None)
     def test_change_rdp_port_success(
         self,
         _mock_sleep,
+        _mock_fw_enabled,
         _mock_svc,
         mock_cmd,
         mock_write,
@@ -233,6 +238,7 @@ class TestRdpSelfTestAndMstsc(unittest.TestCase):
             port_listening=True,
             service_state="RUNNING",
             service_start_type="AUTO",
+            firewall_enabled=True,
             firewall_allowed=True,
             is_domain_joined=False,
             domain_name="WORKGROUP",
@@ -242,6 +248,31 @@ class TestRdpSelfTestAndMstsc(unittest.TestCase):
         res = rdp.test_rdp_readiness()
         self.assertTrue(res.success, res.details)
         self.assertIn("自检通过", res.message)
+
+    @patch("rdp_manager.detect_rdp_status")
+    @patch("rdp_manager.probe_rdp_handshake", return_value=(True, "RDP 协议握手成功。"))
+    def test_rdp_readiness_firewall_disabled(self, _mock_probe, mock_status) -> None:
+        mock_status.return_value = rdp.RdpStatus(
+            is_windows=True,
+            is_admin=True,
+            rdp_enabled=True,
+            nla_enabled=False,
+            security_layer=0,
+            min_encryption_level=1,
+            port=3389,
+            port_listening=True,
+            service_state="RUNNING",
+            service_start_type="AUTO",
+            firewall_enabled=False,
+            firewall_allowed=False,
+            is_domain_joined=False,
+            domain_name="WORKGROUP",
+            rdp_group_members=[],
+            local_ips=["192.168.1.100"],
+        )
+        res = rdp.test_rdp_readiness()
+        self.assertTrue(res.success, res.details)
+        self.assertIn("已关闭", res.details)
 
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.subprocess.Popen")

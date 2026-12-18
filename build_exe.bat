@@ -32,6 +32,8 @@ python -m PyInstaller ^
     --onefile ^
     --windowed ^
     --uac-admin ^
+    --icon "assets\app.ico" ^
+    --add-data "assets\app.ico;assets" ^
     --name "Windows远程桌面工具" ^
     app.py
 

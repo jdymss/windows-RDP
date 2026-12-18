@@ -49,6 +49,7 @@ class RdpStatus:
     port_listening: bool
     service_state: str  # RUNNING / STOPPED / UNKNOWN / ERROR
     service_start_type: str  # AUTO / DEMAND / DISABLED / UNKNOWN
+    firewall_enabled: Optional[bool]
     firewall_allowed: Optional[bool]
     is_domain_joined: bool
     domain_name: str
@@ -269,6 +270,41 @@ def get_termservice_status() -> tuple[str, str]:
     return state, start_type
 
 
+def is_firewall_enabled() -> Optional[bool]:
+    """检测 Windows 防火墙（域/专用/公用）是否处于开启状态。"""
+    if not is_windows():
+        return None
+
+    try:
+        res = _run_cmd(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "(Get-NetFirewallProfile -ErrorAction Stop | Where-Object { $_.Enabled -eq $true }).Count",
+            ],
+            timeout=10,
+        )
+        if res.returncode == 0:
+            val = res.stdout.strip().splitlines()[-1].strip()
+            if val.isdigit():
+                return int(val) > 0
+    except Exception:
+        pass
+
+    try:
+        res = _run_cmd(["netsh", "advfirewall", "show", "allprofiles", "state"], timeout=10)
+        if res.returncode == 0:
+            out = res.stdout.upper()
+            if "ON" in out or "启用" in res.stdout:
+                return True
+            if "OFF" in out or "关闭" in res.stdout:
+                return False
+    except Exception:
+        pass
+    return None
+
+
 def check_firewall_port_allowed(port: int) -> Optional[bool]:
     """
     检查 Windows 防火墙是否存在放行指定端口的入站规则。
@@ -318,6 +354,7 @@ def detect_rdp_status() -> RdpStatus:
             port_listening=False,
             service_state="UNKNOWN",
             service_start_type="UNKNOWN",
+            firewall_enabled=None,
             firewall_allowed=None,
             is_domain_joined=False,
             domain_name="WORKGROUP",
@@ -338,6 +375,7 @@ def detect_rdp_status() -> RdpStatus:
     port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber")
     port_listening = is_port_listening(port) if port is not None else False
     service_state, service_start_type = get_termservice_status()
+    firewall_enabled = is_firewall_enabled()
     firewall_allowed = check_firewall_port_allowed(port) if port is not None else None
     is_domain_joined, domain_name = get_domain_info()
     rdp_group_members = get_rdp_group_members()
@@ -353,6 +391,7 @@ def detect_rdp_status() -> RdpStatus:
         port_listening=port_listening,
         service_state=service_state,
         service_start_type=service_start_type,
+        firewall_enabled=firewall_enabled,
         firewall_allowed=firewall_allowed,
         is_domain_joined=is_domain_joined,
         domain_name=domain_name,
@@ -372,6 +411,9 @@ def ensure_firewall_rule(port: int) -> ActionResult:
         return ActionResult(False, "需要管理员权限才能修改 Windows 防火墙规则。")
 
     logs: list[str] = []
+    fw_enabled = is_firewall_enabled()
+    if fw_enabled is False:
+        logs.append("检测到 Windows 防火墙当前处于关闭状态，端口默认不受拦截。")
 
     if port == DEFAULT_RDP_PORT:
         res_group = _run_cmd([
@@ -380,7 +422,7 @@ def ensure_firewall_rule(port: int) -> ActionResult:
         ])
         if res_group.returncode == 0:
             logs.append("已启用系统内置“远程桌面”防火墙规则组。")
-        else:
+        elif fw_enabled is not False:
             logs.append(f"启用内置规则组返回：{res_group.stdout.strip() or res_group.stderr.strip()}")
 
     # 清理旧的同端口自定义规则后重建，避免重复规则堆积
@@ -399,6 +441,13 @@ def ensure_firewall_rule(port: int) -> ActionResult:
             f"localport={port}",
         ])
         if res_add.returncode != 0:
+            if fw_enabled is False:
+                logs.append("系统防火墙处于关闭状态且未写入规则（不影响当前连接）。")
+                return ActionResult(
+                    True,
+                    f"系统防火墙已关闭，端口 {port} 当前不受拦截。",
+                    "\n".join(logs),
+                )
             err = res_add.stderr.strip() or res_add.stdout.strip()
             return ActionResult(False, f"添加 {proto} 端口 {port} 防火墙规则失败：{err}")
         logs.append(f"已添加入站放行规则：{rule_name}（{proto} {port}）")
@@ -770,11 +819,13 @@ def test_rdp_readiness() -> ActionResult:
         all_ok = False
         checks.append(f"[失败] TermService 服务未运行（当前状态：{st.service_state}）")
 
-    if st.firewall_allowed is True:
+    if st.firewall_enabled is False:
+        checks.append(f"[通过] Windows 防火墙当前已关闭（端口 {st.port} 不受防火墙拦截）")
+    elif st.firewall_allowed is True:
         checks.append(f"[通过] Windows 防火墙已放行端口 {st.port}")
     elif st.firewall_allowed is False:
         all_ok = False
-        checks.append(f"[警告] Windows 防火墙未检测到端口 {st.port} 的入站放行规则")
+        checks.append(f"[警告] Windows 防火墙已开启，但未检测到端口 {st.port} 的入站放行规则")
     else:
         checks.append(f"[提示] 未能确认端口 {st.port} 的防火墙规则状态")
 

@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import ctypes
 import datetime
+import os
+import sys
 import threading
 import tkinter as tk
 from tkinter import messagebox, scrolledtext, ttk
@@ -27,6 +29,12 @@ def _enable_high_dpi() -> None:
             pass
 
 
+def _resolve_asset_path(rel_path: str) -> str:
+    """解析资源文件路径，兼容源码运行与 PyInstaller 单文件打包。"""
+    base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_dir, rel_path)
+
+
 class RdpToolApp:
     """远程桌面检测与端口修改图形界面主类。"""
 
@@ -35,6 +43,7 @@ class RdpToolApp:
         self.root.title("Windows 远程桌面检测与端口修改工具")
         self.root.geometry("800x880")
         self.root.minsize(740, 780)
+        self._apply_window_icon()
 
         self._busy = False
         self._current_status: Optional[rdp.RdpStatus] = None
@@ -42,6 +51,14 @@ class RdpToolApp:
         self._setup_styles()
         self._build_ui()
         self.refresh_status()
+
+    def _apply_window_icon(self) -> None:
+        icon_path = _resolve_asset_path(os.path.join("assets", "app.ico"))
+        if os.path.exists(icon_path):
+            try:
+                self.root.iconbitmap(icon_path)
+            except Exception:
+                pass
 
     def _setup_styles(self) -> None:
         style = ttk.Style()
@@ -434,10 +451,12 @@ class RdpToolApp:
             self.lbl_nla.configure(text="读取失败", style="StatusWarn.TLabel")
 
         # 防火墙
-        if st.firewall_allowed is True:
-            self.lbl_fw.configure(text="已放行", style="StatusOk.TLabel")
+        if st.firewall_enabled is False:
+            self.lbl_fw.configure(text="防火墙已关闭（不拦截）", style="StatusOk.TLabel")
+        elif st.firewall_allowed is True:
+            self.lbl_fw.configure(text="已开启且已放行", style="StatusOk.TLabel")
         elif st.firewall_allowed is False:
-            self.lbl_fw.configure(text="未发现放行规则", style="StatusErr.TLabel")
+            self.lbl_fw.configure(text="已开启但未放行", style="StatusErr.TLabel")
         else:
             self.lbl_fw.configure(text="未知", style="StatusWarn.TLabel")
 
