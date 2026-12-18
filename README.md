@@ -1,5 +1,7 @@
 # Windows 远程桌面（RDP）检测与端口修改工具
 
+> 开源协议：本项目基于 [MIT License](LICENSE) 开源 | 预编译 EXE 下载：[GitHub Releases](https://github.com/jdymss/windows-RDP/releases)
+
 本工具提供直观的简体中文图形界面（Tkinter），用于在 Windows 系统上快速检测远程桌面状态、开启/关闭远程桌面服务、配置 NLA 网络级身份验证、安全修改 RDP 监听端口并自动配置 Windows 防火墙放行规则。
 
 ## 功能特性
@@ -73,3 +75,7 @@ dist\Windows远程桌面工具.exe
 1. 修改注册表、Windows 防火墙规则及重启 `TermService` 服务需要**管理员权限**。
 2. 若您当前正在通过远程桌面连接目标机器，修改端口并立即重启 `TermService` 服务会导致当前远程会话短暂断开，需使用新端口重新连接。
 3. 若服务器位于阿里云、腾讯云、AWS 等云平台或路由器后方，修改端口后请同步在**云安全组 / 路由器端口转发**中放行新端口。
+
+## 开源协议
+
+本项目采用 **[MIT License](LICENSE)** 开源协议，允许自由使用、修改与分发，详情请参阅仓库根目录下的 [LICENSE](LICENSE) 文件。
