@@ -1,0 +1,890 @@
+"""
+Windows 远程桌面（RDP）检测、开关控制与端口修改核心模块。
+
+仅依赖 Python 标准库（winreg / subprocess / ctypes / socket），
+在非 Windows 环境下可安全导入并配合 Mock 进行单元测试。
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+try:
+    import winreg
+except ImportError:  # 非 Windows 环境（例如 Linux 下运行单元测试）
+    winreg = None  # type: ignore[assignment]
+
+
+TS_REG_PATH = r"SYSTEM\CurrentControlSet\Control\Terminal Server"
+RDP_TCP_REG_PATH = r"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp"
+DEFAULT_RDP_PORT = 3389
+CUSTOM_FW_RULE_PREFIX = "Antigravity-RDP-Port-"
+
+# 常见高危或系统保留端口，修改时给出明确提示
+COMMON_RESERVED_PORTS = {
+    20, 21, 22, 23, 25, 53, 80, 110, 135, 137, 138, 139,
+    143, 443, 445, 993, 995, 1433, 1521, 3306, 5432, 6379, 8080,
+}
+
+
+@dataclass
+class RdpStatus:
+    """远程桌面当前状态快照。"""
+
+    is_windows: bool
+    is_admin: bool
+    rdp_enabled: Optional[bool]
+    nla_enabled: Optional[bool]
+    security_layer: Optional[int]
+    min_encryption_level: Optional[int]
+    port: Optional[int]
+    port_listening: bool
+    service_state: str  # RUNNING / STOPPED / UNKNOWN / ERROR
+    service_start_type: str  # AUTO / DEMAND / DISABLED / UNKNOWN
+    firewall_allowed: Optional[bool]
+    is_domain_joined: bool
+    domain_name: str
+    rdp_group_members: list[str]
+    local_ips: list[str]
+    error_message: str = ""
+
+
+@dataclass
+class ActionResult:
+    """操作执行结果。"""
+
+    success: bool
+    message: str
+    details: str = ""
+
+
+def is_windows() -> bool:
+    """判断当前是否为 Windows 系统。"""
+    return os.name == "nt"
+
+
+def is_admin() -> bool:
+    """检测当前进程是否具有管理员权限。"""
+    if not is_windows():
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def relaunch_as_admin(script_path: Optional[str] = None) -> ActionResult:
+    """
+    通过 Windows UAC 请求管理员权限重启当前程序。
+    """
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法执行 UAC 提权。")
+
+    target = script_path or os.path.abspath(sys.argv[0])
+    # 打包为 EXE 时 sys.executable 即为自身；源码运行时使用 pythonw/python 启动脚本
+    if getattr(sys, "frozen", False):
+        exe = sys.executable
+        params = " ".join(f'"{arg}"' for arg in sys.argv[1:])
+    else:
+        exe = sys.executable
+        # 优先使用 pythonw.exe 避免弹出额外控制台窗口
+        pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
+        if os.path.exists(pythonw):
+            exe = pythonw
+        params = f'"{target}"'
+        if len(sys.argv) > 1:
+            params += " " + " ".join(f'"{arg}"' for arg in sys.argv[1:])
+
+    try:
+        ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, None, 1)
+        if ret <= 32:
+            return ActionResult(False, f"UAC 提权请求被拒绝或失败（错误码：{ret}）。")
+        return ActionResult(True, "已发起管理员权限重启请求。")
+    except Exception as exc:
+        return ActionResult(False, f"UAC 提权异常：{exc}")
+
+
+def validate_port(port_text: str) -> tuple[bool, Optional[int], str]:
+    """
+    校验用户输入端口号是否合法。
+
+    允许范围：1024-65535（以及标准默认端口 3389）。
+    """
+    raw = str(port_text).strip()
+    if not raw.isdigit():
+        return False, None, "端口号必须为纯数字。"
+
+    port = int(raw)
+    if port < 1024 or port > 65535:
+        return False, None, "为避免与系统特权端口冲突，请输入 1024 至 65535 之间的端口号。"
+
+    warning = ""
+    if port in COMMON_RESERVED_PORTS:
+        warning = f"提示：端口 {port} 常用于其他常见服务，请确认未被业务占用。"
+    return True, port, warning
+
+
+def _run_cmd(args: list[str], timeout: int = 15) -> subprocess.CompletedProcess[str]:
+    """执行系统命令，隐藏 Windows 控制台黑框并统一编码处理。"""
+    creationflags = 0
+    if is_windows():
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+    return subprocess.run(
+        args,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=creationflags,
+    )
+
+
+def _read_reg_dword(subkey: str, value_name: str) -> Optional[int]:
+    """读取 HKLM 注册表中的 DWORD 值。"""
+    if winreg is None:
+        return None
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, value_name)
+            return int(val)
+    except OSError:
+        return None
+
+
+def _write_reg_dword(subkey: str, value_name: str, value: int) -> None:
+    """写入 HKLM 注册表中的 DWORD 值（需要管理员权限）。"""
+    if winreg is None:
+        raise RuntimeError("当前平台不支持 Windows 注册表操作。")
+    with winreg.OpenKey(
+        winreg.HKEY_LOCAL_MACHINE,
+        subkey,
+        0,
+        winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY,
+    ) as key:
+        winreg.SetValueEx(key, value_name, 0, winreg.REG_DWORD, int(value))
+
+
+def get_local_ipv4_addresses() -> list[str]:
+    """获取本机可用的局域网/公网 IPv4 地址（排除 127.0.0.1）。"""
+    ips: list[str] = []
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+
+    # 补充通过 UDP 路由探测首选出口 IP
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            primary_ip = sock.getsockname()[0]
+            if primary_ip and not primary_ip.startswith("127."):
+                if primary_ip in ips:
+                    ips.remove(primary_ip)
+                ips.insert(0, primary_ip)
+    except OSError:
+        pass
+
+    return ips
+
+
+def is_port_listening(port: int, host: str = "127.0.0.1", timeout: float = 0.4) -> bool:
+    """检测本机指定 TCP 端口是否处于监听状态。"""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            return sock.connect_ex((host, port)) == 0
+    except OSError:
+        return False
+
+
+def is_port_in_use(port: int) -> bool:
+    """检测目标端口是否已被其他程序占用（尝试绑定 0.0.0.0）。"""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+            sock.bind(("0.0.0.0", port))
+            return False
+    except OSError:
+        return True
+
+
+def parse_sc_query_output(output: str) -> str:
+    """解析 `sc query TermService` 输出中的服务状态。"""
+    match = re.search(r"STATE\s*:\s*\d+\s+([A-Z_]+)", output)
+    if match:
+        return match.group(1)
+    return "UNKNOWN"
+
+
+def parse_sc_qc_output(output: str) -> str:
+    """解析 `sc qc TermService` 输出中的启动类型。"""
+    match = re.search(r"START_TYPE\s*:\s*\d+\s+([A-Z_]+)", output)
+    if not match:
+        return "UNKNOWN"
+    raw = match.group(1)
+    if "AUTO" in raw:
+        return "AUTO"
+    if "DEMAND" in raw:
+        return "DEMAND"
+    if "DISABLED" in raw:
+        return "DISABLED"
+    return raw
+
+
+def get_termservice_status() -> tuple[str, str]:
+    """查询 TermService 服务运行状态与启动类型。"""
+    if not is_windows():
+        return "UNKNOWN", "UNKNOWN"
+
+    state = "UNKNOWN"
+    start_type = "UNKNOWN"
+    try:
+        res = _run_cmd(["sc", "query", "TermService"])
+        if res.returncode == 0:
+            state = parse_sc_query_output(res.stdout)
+    except Exception:
+        state = "ERROR"
+
+    try:
+        res_qc = _run_cmd(["sc", "qc", "TermService"])
+        if res_qc.returncode == 0:
+            start_type = parse_sc_qc_output(res_qc.stdout)
+    except Exception:
+        start_type = "UNKNOWN"
+
+    return state, start_type
+
+
+def check_firewall_port_allowed(port: int) -> Optional[bool]:
+    """
+    检查 Windows 防火墙是否存在放行指定端口的入站规则。
+
+    对于默认端口 3389，同时检查系统内置远程桌面规则是否启用。
+    """
+    if not is_windows():
+        return None
+
+    try:
+        # 检查自定义规则或精确端口匹配规则
+        cmd = [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            (
+                f"$rules = Get-NetFirewallPortFilter -Protocol TCP | "
+                f"Where-Object {{ $_.LocalPort -eq '{port}' }} | "
+                f"Get-NetFirewallRule | "
+                f"Where-Object {{ $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' }}; "
+                f"if ($rules) {{ 'ALLOWED' }} else {{ 'BLOCKED' }}"
+            ),
+        ]
+        res = _run_cmd(cmd, timeout=10)
+        if res.returncode == 0:
+            text = res.stdout.strip().upper()
+            if "ALLOWED" in text:
+                return True
+            if "BLOCKED" in text:
+                return False
+    except Exception:
+        pass
+    return None
+
+
+def detect_rdp_status() -> RdpStatus:
+    """执行完整的远程桌面状态检测。"""
+    if not is_windows():
+        return RdpStatus(
+            is_windows=False,
+            is_admin=False,
+            rdp_enabled=None,
+            nla_enabled=None,
+            security_layer=None,
+            min_encryption_level=None,
+            port=None,
+            port_listening=False,
+            service_state="UNKNOWN",
+            service_start_type="UNKNOWN",
+            firewall_allowed=None,
+            is_domain_joined=False,
+            domain_name="WORKGROUP",
+            rdp_group_members=[],
+            local_ips=get_local_ipv4_addresses(),
+            error_message="当前运行在非 Windows 系统，仅可预览界面，无法读取 Windows 注册表与服务。",
+        )
+
+    deny_val = _read_reg_dword(TS_REG_PATH, "fDenyTSConnections")
+    rdp_enabled = None if deny_val is None else (deny_val == 0)
+
+    nla_val = _read_reg_dword(RDP_TCP_REG_PATH, "UserAuthentication")
+    nla_enabled = None if nla_val is None else (nla_val == 1)
+
+    security_layer = _read_reg_dword(RDP_TCP_REG_PATH, "SecurityLayer")
+    min_encryption_level = _read_reg_dword(RDP_TCP_REG_PATH, "MinEncryptionLevel")
+
+    port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber")
+    port_listening = is_port_listening(port) if port is not None else False
+    service_state, service_start_type = get_termservice_status()
+    firewall_allowed = check_firewall_port_allowed(port) if port is not None else None
+    is_domain_joined, domain_name = get_domain_info()
+    rdp_group_members = get_rdp_group_members()
+
+    return RdpStatus(
+        is_windows=True,
+        is_admin=is_admin(),
+        rdp_enabled=rdp_enabled,
+        nla_enabled=nla_enabled,
+        security_layer=security_layer,
+        min_encryption_level=min_encryption_level,
+        port=port,
+        port_listening=port_listening,
+        service_state=service_state,
+        service_start_type=service_start_type,
+        firewall_allowed=firewall_allowed,
+        is_domain_joined=is_domain_joined,
+        domain_name=domain_name,
+        rdp_group_members=rdp_group_members,
+        local_ips=get_local_ipv4_addresses(),
+    )
+
+
+def ensure_firewall_rule(port: int) -> ActionResult:
+    """
+    为指定端口添加 Windows 防火墙 TCP/UDP 入站放行规则，
+    并在默认端口为 3389 时启用系统内置远程桌面规则组。
+    """
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法配置防火墙。")
+    if not is_admin():
+        return ActionResult(False, "需要管理员权限才能修改 Windows 防火墙规则。")
+
+    logs: list[str] = []
+
+    if port == DEFAULT_RDP_PORT:
+        res_group = _run_cmd([
+            "netsh", "advfirewall", "firewall", "set", "rule",
+            "group=remote desktop", "new", "enable=Yes",
+        ])
+        if res_group.returncode == 0:
+            logs.append("已启用系统内置“远程桌面”防火墙规则组。")
+        else:
+            logs.append(f"启用内置规则组返回：{res_group.stdout.strip() or res_group.stderr.strip()}")
+
+    # 清理旧的同端口自定义规则后重建，避免重复规则堆积
+    for proto in ("TCP", "UDP"):
+        rule_name = f"{CUSTOM_FW_RULE_PREFIX}{port}-{proto}"
+        _run_cmd([
+            "netsh", "advfirewall", "firewall", "delete", "rule",
+            f"name={rule_name}",
+        ])
+        res_add = _run_cmd([
+            "netsh", "advfirewall", "firewall", "add", "rule",
+            f"name={rule_name}",
+            "dir=in",
+            "action=allow",
+            f"protocol={proto}",
+            f"localport={port}",
+        ])
+        if res_add.returncode != 0:
+            err = res_add.stderr.strip() or res_add.stdout.strip()
+            return ActionResult(False, f"添加 {proto} 端口 {port} 防火墙规则失败：{err}")
+        logs.append(f"已添加入站放行规则：{rule_name}（{proto} {port}）")
+
+    return ActionResult(True, f"防火墙已放行端口 {port}（TCP/UDP）。", "\n".join(logs))
+
+
+def restart_termservice(log_cb: Optional[Callable[[str], None]] = None) -> ActionResult:
+    """配置 TermService 为自动启动并重启服务，使配置或端口立即生效。"""
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法操作 TermService 服务。")
+    if not is_admin():
+        return ActionResult(False, "需要管理员权限才能重启远程桌面服务。")
+
+    def _log(msg: str) -> None:
+        if log_cb:
+            log_cb(msg)
+
+    _run_cmd(["sc", "config", "TermService", "start=", "auto"])
+    _log("已将 TermService 设置为自动启动。")
+
+    state, _ = get_termservice_status()
+    if state == "RUNNING":
+        _log("正在停止 TermService 服务...")
+        # 使用 net stop /y 连带停止依赖服务（如 UmRdpService）
+        res_stop = _run_cmd(["net", "stop", "TermService", "/y"], timeout=30)
+        if res_stop.returncode != 0:
+            return ActionResult(
+                False,
+                f"停止 TermService 失败：{res_stop.stderr.strip() or res_stop.stdout.strip()}",
+            )
+        time.sleep(1.0)
+
+    _log("正在启动 TermService 服务...")
+    res_start = _run_cmd(["net", "start", "TermService"], timeout=30)
+    if res_start.returncode != 0:
+        # 若服务已在启动中或已运行，再次核查状态
+        cur_state, _ = get_termservice_status()
+        if cur_state != "RUNNING":
+            return ActionResult(
+                False,
+                f"启动 TermService 失败：{res_start.stderr.strip() or res_start.stdout.strip()}",
+            )
+
+    return ActionResult(True, "远程桌面服务（TermService）已重启并运行。")
+
+
+def set_rdp_enabled(enabled: bool, ensure_firewall: bool = True) -> ActionResult:
+    """开启或关闭 Windows 远程桌面，并按需配置服务与防火墙。"""
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法修改远程桌面设置。")
+    if not is_admin():
+        return ActionResult(False, "请先以管理员身份运行本工具。")
+
+    try:
+        _write_reg_dword(TS_REG_PATH, "fDenyTSConnections", 0 if enabled else 1)
+    except Exception as exc:
+        return ActionResult(False, f"写入注册表 fDenyTSConnections 失败：{exc}")
+
+    if not enabled:
+        return ActionResult(True, "已关闭远程桌面（fDenyTSConnections = 1）。")
+
+    details: list[str] = ["已写入注册表允许远程连接（fDenyTSConnections = 0）。"]
+
+    # 确保服务为自动启动且正在运行
+    _run_cmd(["sc", "config", "TermService", "start=", "auto"])
+    state, _ = get_termservice_status()
+    if state != "RUNNING":
+        res_start = _run_cmd(["net", "start", "TermService"], timeout=30)
+        if res_start.returncode != 0:
+            return ActionResult(
+                False,
+                f"注册表已开启，但启动 TermService 失败：{res_start.stderr.strip() or res_start.stdout.strip()}",
+            )
+        details.append("已启动 TermService 服务。")
+
+    if ensure_firewall:
+        port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber") or DEFAULT_RDP_PORT
+        fw_res = ensure_firewall_rule(port)
+        if not fw_res.success:
+            return ActionResult(False, fw_res.message, "\n".join(details))
+        details.append(fw_res.message)
+
+    return ActionResult(True, "远程桌面已开启并就绪。", "\n".join(details))
+
+
+def set_nla_enabled(enabled: bool) -> ActionResult:
+    """开启或关闭网络级身份验证（NLA）。"""
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法修改 NLA 设置。")
+    if not is_admin():
+        return ActionResult(False, "请先以管理员身份运行本工具。")
+
+    try:
+        _write_reg_dword(RDP_TCP_REG_PATH, "UserAuthentication", 1 if enabled else 0)
+        state_text = "已开启" if enabled else "已关闭"
+        return ActionResult(True, f"网络级身份验证（NLA）{state_text}。")
+    except Exception as exc:
+        return ActionResult(False, f"修改 NLA 注册表失败：{exc}")
+
+
+def set_allow_any_encryption(allow_any: bool = True) -> ActionResult:
+    """
+    设置远程桌面是否允许任何加密方式连接。
+
+    allow_any=True（兼容模式）：
+    - UserAuthentication = 0（关闭强制 NLA）
+    - SecurityLayer = 0（使用 RDP 安全层，允许任意加密协商）
+    - MinEncryptionLevel = 1（低加密级别，兼容所有旧版/第三方客户端）
+
+    allow_any=False（推荐安全模式）：
+    - UserAuthentication = 1（开启 NLA）
+    - SecurityLayer = 1（协商模式 Negotiate）
+    - MinEncryptionLevel = 2（客户端兼容加密）
+    """
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法修改加密策略。")
+    if not is_admin():
+        return ActionResult(False, "请先以管理员身份运行本工具。")
+
+    try:
+        if allow_any:
+            _write_reg_dword(RDP_TCP_REG_PATH, "UserAuthentication", 0)
+            _write_reg_dword(RDP_TCP_REG_PATH, "SecurityLayer", 0)
+            _write_reg_dword(RDP_TCP_REG_PATH, "MinEncryptionLevel", 1)
+            return ActionResult(
+                True,
+                "已设置为允许任何加密方式连接（兼容模式）。",
+                "已更新：UserAuthentication=0, SecurityLayer=0, MinEncryptionLevel=1",
+            )
+
+        _write_reg_dword(RDP_TCP_REG_PATH, "UserAuthentication", 1)
+        _write_reg_dword(RDP_TCP_REG_PATH, "SecurityLayer", 1)
+        _write_reg_dword(RDP_TCP_REG_PATH, "MinEncryptionLevel", 2)
+        return ActionResult(
+            True,
+            "已恢复推荐的安全加密连接模式。",
+            "已更新：UserAuthentication=1, SecurityLayer=1, MinEncryptionLevel=2",
+        )
+    except Exception as exc:
+        return ActionResult(False, f"修改加密与安全层注册表失败：{exc}")
+
+
+def validate_account_name(account: str) -> tuple[bool, str, str]:
+    """
+    校验网域/本地账号名称格式。
+
+    支持：DOMAIN\\username、username@domain.com、username 或 DOMAIN\\Domain Users。
+    过滤可能导致命令注入的危险字符。
+    """
+    cleaned = str(account).strip()
+    if not cleaned:
+        return False, "", "请输入要加入远程桌面组的账号名称（例如：CORP\\zhangsan）。"
+
+    # 允许字母、数字、常见域名/账号符号（\ @ . _ - 空格）
+    if not re.fullmatch(r"[A-Za-z0-9_.@\\\- ]{1,128}", cleaned):
+        return (
+            False,
+            "",
+            "账号名称包含非法字符，仅支持字母、数字及 \\ @ . _ - 空格。",
+        )
+    return True, cleaned, ""
+
+
+def get_domain_info() -> tuple[bool, str]:
+    """检测当前 Windows 主机是否已加入域及所属域/工作组名称。"""
+    if not is_windows():
+        return False, "WORKGROUP"
+
+    try:
+        res = _run_cmd(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "$cs = Get-CimInstance Win32_ComputerSystem; \"$($cs.PartOfDomain)|$($cs.Domain)\"",
+            ],
+            timeout=10,
+        )
+        if res.returncode == 0 and "|" in res.stdout:
+            part_str, dom = res.stdout.strip().splitlines()[-1].split("|", 1)
+            return part_str.strip().lower() == "true", dom.strip() or "UNKNOWN"
+    except Exception:
+        pass
+
+    env_domain = os.environ.get("USERDNSDOMAIN") or os.environ.get("USERDOMAIN") or "WORKGROUP"
+    return bool(os.environ.get("USERDNSDOMAIN")), env_domain
+
+
+def get_rdp_group_members() -> list[str]:
+    """
+    获取本地“Remote Desktop Users”（SID: S-1-5-32-555）组成员列表。
+    通过 SID 查询可兼容中英文版 Windows。
+    """
+    if not is_windows():
+        return []
+
+    try:
+        res = _run_cmd(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "(Get-LocalGroupMember -SID 'S-1-5-32-555' -ErrorAction Stop).Name",
+            ],
+            timeout=10,
+        )
+        if res.returncode == 0:
+            return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+    except Exception:
+        pass
+
+    # 回退使用 net localgroup
+    try:
+        res = _run_cmd(["net", "localgroup", "Remote Desktop Users"], timeout=10)
+        if res.returncode == 0:
+            lines = res.stdout.splitlines()
+            members: list[str] = []
+            in_members = False
+            for line in lines:
+                stripped = line.strip()
+                if stripped.startswith("---"):
+                    in_members = True
+                    continue
+                if in_members:
+                    if not stripped or "命令成功完成" in stripped or "completed successfully" in stripped.lower():
+                        continue
+                    members.append(stripped)
+            return members
+    except Exception:
+        pass
+
+    return []
+
+
+def add_user_to_rdp_group(account: str) -> ActionResult:
+    """将网域用户或本地用户加入 Remote Desktop Users（SID: S-1-5-32-555）组。"""
+    ok, cleaned, err = validate_account_name(account)
+    if not ok:
+        return ActionResult(False, err)
+
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法操作本地用户组。")
+    if not is_admin():
+        return ActionResult(False, "请先以管理员身份运行本工具。")
+
+    # PowerShell 单引号转义后通过 SID 添加，兼容中英文系统及 UPN/域格式
+    ps_escaped = cleaned.replace("'", "''")
+    res = _run_cmd(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            f"Add-LocalGroupMember -SID 'S-1-5-32-555' -Member '{ps_escaped}' -ErrorAction Stop",
+        ],
+        timeout=15,
+    )
+    if res.returncode == 0:
+        return ActionResult(True, f"已将账号 {cleaned} 加入远程桌面组（Remote Desktop Users）。")
+
+    err_text = (res.stderr or res.stdout or "").strip()
+    if "already a member" in err_text.lower() or "已是" in err_text:
+        return ActionResult(True, f"账号 {cleaned} 已在远程桌面组中，无需重复添加。")
+
+    # 兼容不支持 LocalAccounts 模块的旧版 Windows，回退到 net localgroup
+    if "not recognized" in err_text.lower() or "无法将" in err_text:
+        net_res = _run_cmd(["net", "localgroup", "Remote Desktop Users", cleaned, "/add"], timeout=15)
+        if net_res.returncode == 0:
+            return ActionResult(True, f"已将账号 {cleaned} 加入远程桌面组（Remote Desktop Users）。")
+        net_err = (net_res.stderr or net_res.stdout or "").strip()
+        if "1378" in net_err or "already a member" in net_err.lower() or "已是" in net_err:
+            return ActionResult(True, f"账号 {cleaned} 已在远程桌面组中，无需重复添加。")
+        return ActionResult(False, f"加入远程桌面组失败：{net_err}")
+
+    return ActionResult(False, f"加入远程桌面组失败：{err_text}")
+
+
+def remove_user_from_rdp_group(account: str) -> ActionResult:
+    """从 Remote Desktop Users（SID: S-1-5-32-555）组中移除指定成员。"""
+    ok, cleaned, err = validate_account_name(account)
+    if not ok:
+        return ActionResult(False, err)
+
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法操作本地用户组。")
+    if not is_admin():
+        return ActionResult(False, "请先以管理员身份运行本工具。")
+
+    ps_escaped = cleaned.replace("'", "''")
+    res = _run_cmd(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            f"Remove-LocalGroupMember -SID 'S-1-5-32-555' -Member '{ps_escaped}' -ErrorAction Stop",
+        ],
+        timeout=15,
+    )
+    if res.returncode == 0:
+        return ActionResult(True, f"已将账号 {cleaned} 从远程桌面组移除。")
+
+    err_text = (res.stderr or res.stdout or "").strip()
+    if "not recognized" in err_text.lower() or "无法将" in err_text:
+        net_res = _run_cmd(["net", "localgroup", "Remote Desktop Users", cleaned, "/delete"], timeout=15)
+        if net_res.returncode == 0:
+            return ActionResult(True, f"已将账号 {cleaned} 从远程桌面组移除。")
+        return ActionResult(False, f"移除成员失败：{(net_res.stderr or net_res.stdout or '').strip()}")
+
+    return ActionResult(False, f"移除成员失败：{err_text}")
+
+
+def probe_rdp_handshake(host: str = "127.0.0.1", port: int = DEFAULT_RDP_PORT, timeout: float = 2.0) -> tuple[bool, str]:
+    """
+    向目标主机和端口发送标准 RDP X.224 Connection Request 握手包，
+    验证目标端口不仅在监听，且确实由 Windows RDP 服务响应。
+    """
+    # TPKT (4 bytes) + X.224 CR (7 bytes) + RDP_NEG_REQ (8 bytes, 请求协议 0x03 = TLS|Standard)
+    x224_cr = bytes.fromhex("030000130ee000000000000100080003000000")
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect((host, port))
+            sock.sendall(x224_cr)
+            resp = sock.recv(64)
+    except OSError as exc:
+        return False, f"TCP 连接 {host}:{port} 失败：{exc}"
+
+    if len(resp) < 7 or resp[0] != 0x03 or resp[1] != 0x00:
+        return False, f"端口 {port} 已连通，但返回数据不符合 RDP TPKT 协议（可能被其他程序占用）。"
+
+    pdu_type = resp[5]
+    if pdu_type != 0xD0:
+        return False, f"收到非预期的 X.224 响应类型（0x{pdu_type:02x}），目标可能不是正常 RDP 服务。"
+
+    # 若包含 RDP_NEG_RSP (type == 0x02) 或 RDP_NEG_FAILURE (type == 0x03)
+    if len(resp) >= 19:
+        neg_type = resp[11]
+        if neg_type == 0x02:
+            proto = int.from_bytes(resp[15:19], "little")
+            proto_map = {0: "标准 RDP 加密", 1: "TLS/SSL", 2: "CredSSP (NLA)", 3: "TLS + CredSSP"}
+            return True, f"RDP 协议握手成功（协商模式：{proto_map.get(proto, f'0x{proto:x}')}）。"
+        if neg_type == 0x03:
+            fail_code = int.from_bytes(resp[15:19], "little")
+            return True, f"RDP 服务已响应握手，但要求特定安全策略（协商提示码：0x{fail_code:x}）。"
+
+    return True, "RDP X.224 协议握手成功，服务响应正常。"
+
+
+def test_rdp_readiness() -> ActionResult:
+    """
+    综合测试本机远程桌面是否已成功开启并可正常响应连接。
+    """
+    st = detect_rdp_status()
+    if not st.is_windows:
+        return ActionResult(False, "当前非 Windows 系统，无法执行本机 RDP 开启状态实测。")
+
+    checks: list[str] = []
+    all_ok = True
+
+    if st.rdp_enabled is True:
+        checks.append("[通过] 注册表已允许远程连接（fDenyTSConnections = 0）")
+    else:
+        all_ok = False
+        checks.append("[失败] 注册表未开启远程桌面（fDenyTSConnections != 0）")
+
+    if st.service_state == "RUNNING":
+        checks.append(f"[通过] TermService 服务正在运行（启动类型：{st.service_start_type}）")
+    else:
+        all_ok = False
+        checks.append(f"[失败] TermService 服务未运行（当前状态：{st.service_state}）")
+
+    if st.firewall_allowed is True:
+        checks.append(f"[通过] Windows 防火墙已放行端口 {st.port}")
+    elif st.firewall_allowed is False:
+        all_ok = False
+        checks.append(f"[警告] Windows 防火墙未检测到端口 {st.port} 的入站放行规则")
+    else:
+        checks.append(f"[提示] 未能确认端口 {st.port} 的防火墙规则状态")
+
+    target_port = st.port or DEFAULT_RDP_PORT
+    handshake_ok, handshake_msg = probe_rdp_handshake("127.0.0.1", target_port)
+    if handshake_ok:
+        checks.append(f"[通过] {handshake_msg}")
+    else:
+        all_ok = False
+        checks.append(f"[失败] {handshake_msg}")
+
+    summary = (
+        f"远程桌面自检通过！端口 {target_port} 已就绪，可接收远程连接。"
+        if all_ok
+        else "远程桌面自检未完全通过，请查看下方详情排查。"
+    )
+    return ActionResult(all_ok, summary, "\n".join(checks))
+
+
+def launch_mstsc_test(target_host: Optional[str] = None, port: Optional[int] = None) -> ActionResult:
+    """
+    调用 Windows 自带 mstsc.exe 发起本机远程连接画面测试。
+    默认优先使用 127.0.0.2（可避免 mstsc 对 127.0.0.1 的同机回环拦截）。
+    """
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法启动 mstsc.exe。")
+
+    use_port = port or _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber") or DEFAULT_RDP_PORT
+    use_host = (target_host or "127.0.0.2").strip()
+    target = f"{use_host}:{use_port}"
+
+    try:
+        subprocess.Popen(["mstsc.exe", f"/v:{target}"])
+        return ActionResult(
+            True,
+            f"已启动远程桌面连接窗口测试画面：{target}",
+            "若出现输入凭据或桌面画面，说明本机 RDP 监听与画面渲染通道正常。",
+        )
+    except Exception as exc:
+        return ActionResult(False, f"启动 mstsc.exe 失败：{exc}")
+
+
+def change_rdp_port(
+    new_port: int,
+    add_firewall: bool = True,
+    restart_service: bool = True,
+    log_cb: Optional[Callable[[str], None]] = None,
+) -> ActionResult:
+    """
+    修改 Windows 远程桌面端口。
+
+    流程：
+    1. 校验端口范围与占用状态；
+    2. 写入注册表 PortNumber；
+    3. 自动放行新端口防火墙（推荐，防止改端口后失联）；
+    4. 按需重启 TermService 使新端口立即生效。
+    """
+    ok, valid_port, warn = validate_port(str(new_port))
+    if not ok or valid_port is None:
+        return ActionResult(False, warn)
+
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法修改 Windows 注册表端口。")
+    if not is_admin():
+        return ActionResult(False, "请先以管理员身份运行本工具。")
+
+    current_port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber")
+    if current_port != valid_port and is_port_in_use(valid_port):
+        return ActionResult(
+            False,
+            f"端口 {valid_port} 已被本机其他程序占用，请更换其他端口。",
+        )
+
+    details: list[str] = []
+    if warn:
+        details.append(warn)
+
+    try:
+        _write_reg_dword(RDP_TCP_REG_PATH, "PortNumber", valid_port)
+        details.append(f"已更新注册表端口 PortNumber = {valid_port}。")
+    except Exception as exc:
+        return ActionResult(False, f"写入注册表端口失败：{exc}")
+
+    if add_firewall:
+        fw_res = ensure_firewall_rule(valid_port)
+        if not fw_res.success:
+            return ActionResult(
+                False,
+                f"注册表端口已修改，但防火墙配置失败：{fw_res.message}",
+                "\n".join(details),
+            )
+        details.append(fw_res.message)
+
+    if restart_service:
+        svc_res = restart_termservice(log_cb=log_cb)
+        if not svc_res.success:
+            return ActionResult(
+                False,
+                f"端口已写入注册表，但重启服务失败：{svc_res.message}",
+                "\n".join(details),
+            )
+        details.append(svc_res.message)
+        return ActionResult(
+            True,
+            f"远程桌面端口已修改为 {valid_port} 并已生效。",
+            "\n".join(details),
+        )
+
+    return ActionResult(
+        True,
+        f"远程桌面端口已写入为 {valid_port}（需重启 TermService 服务或重启电脑后生效）。",
+        "\n".join(details),
+    )

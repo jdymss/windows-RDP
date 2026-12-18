@@ -1,0 +1,55 @@
+name: 编译 Windows 远程桌面工具 EXE
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    name: 编译 Windows 单文件 EXE
+    runs-on: windows-latest
+
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 运行单元测试
+        run: |
+          python -m py_compile rdp_manager.py app.py test_rdp_manager.py
+          python -m unittest -v test_rdp_manager.py
+
+      - name: 安装 PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller
+
+      - name: 编译单文件 EXE（含管理员 UAC 清单）
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --uac-admin --name "Windows远程桌面工具" app.py
+
+      - name: 上传 EXE 构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows远程桌面工具-exe
+          path: dist/Windows远程桌面工具.exe
+          if-no-files-found: error
+
+      - name: 发布 GitHub Release（仅 Tag 触发）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Windows远程桌面工具.exe
+          generate_release_notes: true

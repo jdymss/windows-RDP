@@ -1,0 +1,255 @@
+"""rdp_manager 模块单元测试（在非 Windows 环境下通过 Mock 验证核心逻辑）。"""
+
+from __future__ import annotations
+
+import subprocess
+import unittest
+from unittest.mock import patch
+
+import rdp_manager as rdp
+
+
+class TestPortValidation(unittest.TestCase):
+    """端口合法性校验测试。"""
+
+    def test_valid_ports(self) -> None:
+        ok, port, warn = rdp.validate_port("3389")
+        self.assertTrue(ok)
+        self.assertEqual(port, 3389)
+        self.assertEqual(warn, "")
+
+        ok, port, warn = rdp.validate_port(" 33890 ")
+        self.assertTrue(ok)
+        self.assertEqual(port, 33890)
+        self.assertEqual(warn, "")
+
+    def test_reserved_port_warning(self) -> None:
+        ok, port, warn = rdp.validate_port("3306")
+        self.assertTrue(ok)
+        self.assertEqual(port, 3306)
+        self.assertIn("3306", warn)
+
+    def test_invalid_ports(self) -> None:
+        for bad in ("abc", "", "0", "80", "1023", "65536", "-1"):
+            ok, port, msg = rdp.validate_port(bad)
+            self.assertFalse(ok, f"端口 {bad!r} 应校验失败")
+            self.assertIsNone(port)
+            self.assertTrue(len(msg) > 0)
+
+
+class TestScOutputParsers(unittest.TestCase):
+    """Windows sc 命令输出解析测试。"""
+
+    def test_parse_sc_query_output(self) -> None:
+        sample = (
+            "SERVICE_NAME: TermService\n"
+            "        TYPE               : 30  WIN32\n"
+            "        STATE              : 4  RUNNING\n"
+        )
+        self.assertEqual(rdp.parse_sc_query_output(sample), "RUNNING")
+        self.assertEqual(rdp.parse_sc_query_output("invalid"), "UNKNOWN")
+
+    def test_parse_sc_qc_output(self) -> None:
+        sample_auto = "        START_TYPE         : 2   AUTO_START\n"
+        sample_demand = "        START_TYPE         : 3   DEMAND_START\n"
+        sample_disabled = "        START_TYPE         : 4   DISABLED\n"
+        self.assertEqual(rdp.parse_sc_qc_output(sample_auto), "AUTO")
+        self.assertEqual(rdp.parse_sc_qc_output(sample_demand), "DEMAND")
+        self.assertEqual(rdp.parse_sc_qc_output(sample_disabled), "DISABLED")
+
+
+class TestRdpOperationsMocked(unittest.TestCase):
+    """模拟 Windows 环境测试开启 RDP 与修改端口流程。"""
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._read_reg_dword")
+    @patch("rdp_manager.is_port_listening", return_value=True)
+    @patch("rdp_manager.get_termservice_status", return_value=("RUNNING", "AUTO"))
+    @patch("rdp_manager.check_firewall_port_allowed", return_value=True)
+    @patch("rdp_manager.get_domain_info", return_value=(True, "CORP.LOCAL"))
+    @patch("rdp_manager.get_rdp_group_members", return_value=["CORP\\zhangsan"])
+    @patch("rdp_manager.get_local_ipv4_addresses", return_value=["192.168.1.100"])
+    def test_detect_rdp_status_windows(
+        self,
+        _mock_ips,
+        _mock_members,
+        _mock_domain,
+        _mock_fw,
+        _mock_svc,
+        _mock_listen,
+        mock_reg,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        mock_reg.side_effect = [0, 1, 0, 1, 33890]
+        st = rdp.detect_rdp_status()
+        self.assertTrue(st.is_windows)
+        self.assertTrue(st.is_admin)
+        self.assertTrue(st.rdp_enabled)
+        self.assertTrue(st.nla_enabled)
+        self.assertEqual(st.security_layer, 0)
+        self.assertEqual(st.min_encryption_level, 1)
+        self.assertEqual(st.port, 33890)
+        self.assertTrue(st.port_listening)
+        self.assertEqual(st.service_state, "RUNNING")
+        self.assertTrue(st.firewall_allowed)
+        self.assertTrue(st.is_domain_joined)
+        self.assertEqual(st.domain_name, "CORP.LOCAL")
+        self.assertEqual(st.rdp_group_members, ["CORP\\zhangsan"])
+        self.assertEqual(st.local_ips, ["192.168.1.100"])
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._read_reg_dword", return_value=3389)
+    @patch("rdp_manager.is_port_in_use", return_value=False)
+    @patch("rdp_manager._write_reg_dword")
+    @patch("rdp_manager._run_cmd")
+    @patch("rdp_manager.get_termservice_status", return_value=("RUNNING", "AUTO"))
+    @patch("rdp_manager.time.sleep", return_value=None)
+    def test_change_rdp_port_success(
+        self,
+        _mock_sleep,
+        _mock_svc,
+        mock_cmd,
+        mock_write,
+        _mock_in_use,
+        _mock_read,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="OK", stderr="")
+        res = rdp.change_rdp_port(33999, add_firewall=True, restart_service=True)
+        self.assertTrue(res.success, res.message)
+        mock_write.assert_called_once_with(rdp.RDP_TCP_REG_PATH, "PortNumber", 33999)
+        self.assertIn("33999", res.message)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._read_reg_dword", return_value=3389)
+    @patch("rdp_manager.is_port_in_use", return_value=True)
+    def test_change_rdp_port_in_use(
+        self,
+        _mock_in_use,
+        _mock_read,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        res = rdp.change_rdp_port(33999)
+        self.assertFalse(res.success)
+        self.assertIn("占用", res.message)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=False)
+    def test_require_admin_for_write(self, _mock_admin, _mock_win) -> None:
+        res = rdp.set_rdp_enabled(True)
+        self.assertFalse(res.success)
+        self.assertIn("管理员", res.message)
+
+
+class TestEncryptionAndDomainGroup(unittest.TestCase):
+    """允许任何加密方式连接与网域用户加入远程组测试。"""
+
+    def test_validate_account_name(self) -> None:
+        for good in ("CORP\\zhangsan", "zhangsan@corp.com", "CORP\\Domain Users", "admin"):
+            ok, cleaned, err = rdp.validate_account_name(good)
+            self.assertTrue(ok, f"{good} 应合法: {err}")
+            self.assertEqual(cleaned, good)
+
+        for bad in ("", "   ", "user;whoami", "user&calc", "user' OR '1'='1"):
+            ok, _, err = rdp.validate_account_name(bad)
+            self.assertFalse(ok, f"{bad!r} 应被拦截")
+            self.assertTrue(len(err) > 0)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._write_reg_dword")
+    def test_set_allow_any_encryption(self, mock_write, _mock_admin, _mock_win) -> None:
+        res = rdp.set_allow_any_encryption(True)
+        self.assertTrue(res.success)
+        self.assertEqual(mock_write.call_count, 3)
+        mock_write.assert_any_call(rdp.RDP_TCP_REG_PATH, "UserAuthentication", 0)
+        mock_write.assert_any_call(rdp.RDP_TCP_REG_PATH, "SecurityLayer", 0)
+        mock_write.assert_any_call(rdp.RDP_TCP_REG_PATH, "MinEncryptionLevel", 1)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._run_cmd")
+    def test_add_and_remove_domain_user(self, mock_cmd, _mock_admin, _mock_win) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        res_add = rdp.add_user_to_rdp_group("CORP\\zhangsan")
+        self.assertTrue(res_add.success)
+        self.assertIn("CORP\\zhangsan", res_add.message)
+
+        res_rm = rdp.remove_user_from_rdp_group("CORP\\zhangsan")
+        self.assertTrue(res_rm.success)
+        self.assertIn("移除", res_rm.message)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager._run_cmd")
+    def test_get_rdp_group_members(self, mock_cmd, _mock_win) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout="CORP\\zhangsan\nCORP\\Domain Users\n",
+            stderr="",
+        )
+        members = rdp.get_rdp_group_members()
+        self.assertEqual(members, ["CORP\\zhangsan", "CORP\\Domain Users"])
+
+
+class TestRdpSelfTestAndMstsc(unittest.TestCase):
+    """RDP 握手探测、开启自检与本机 mstsc 连接画面测试。"""
+
+    def test_probe_rdp_handshake_success(self) -> None:
+        # 构造标准 TPKT + X.224 CC (0xd0) + RDP_NEG_RSP (type=0x02, proto=0x00000000 标准 RDP)
+        fake_cc = bytes.fromhex("030000130ed000001234000200080000000000")
+        with patch("rdp_manager.socket.socket") as mock_sock_cls:
+            sock_inst = mock_sock_cls.return_value.__enter__.return_value
+            sock_inst.recv.return_value = fake_cc
+            ok, msg = rdp.probe_rdp_handshake("127.0.0.1", 33890)
+            self.assertTrue(ok, msg)
+            self.assertIn("握手成功", msg)
+
+    def test_probe_rdp_handshake_invalid_protocol(self) -> None:
+        with patch("rdp_manager.socket.socket") as mock_sock_cls:
+            sock_inst = mock_sock_cls.return_value.__enter__.return_value
+            sock_inst.recv.return_value = b"HTTP/1.1 200 OK\r\n"
+            ok, msg = rdp.probe_rdp_handshake("127.0.0.1", 8080)
+            self.assertFalse(ok)
+            self.assertIn("不符合 RDP", msg)
+
+    @patch("rdp_manager.detect_rdp_status")
+    @patch("rdp_manager.probe_rdp_handshake", return_value=(True, "RDP 协议握手成功。"))
+    def test_rdp_readiness_all_pass(self, _mock_probe, mock_status) -> None:
+        mock_status.return_value = rdp.RdpStatus(
+            is_windows=True,
+            is_admin=True,
+            rdp_enabled=True,
+            nla_enabled=False,
+            security_layer=0,
+            min_encryption_level=1,
+            port=33890,
+            port_listening=True,
+            service_state="RUNNING",
+            service_start_type="AUTO",
+            firewall_allowed=True,
+            is_domain_joined=False,
+            domain_name="WORKGROUP",
+            rdp_group_members=[],
+            local_ips=["192.168.1.100"],
+        )
+        res = rdp.test_rdp_readiness()
+        self.assertTrue(res.success, res.details)
+        self.assertIn("自检通过", res.message)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.subprocess.Popen")
+    def test_launch_mstsc_test(self, mock_popen, _mock_win) -> None:
+        res = rdp.launch_mstsc_test(target_host="127.0.0.2", port=33890)
+        self.assertTrue(res.success)
+        mock_popen.assert_called_once_with(["mstsc.exe", "/v:127.0.0.2:33890"])
+
+
+if __name__ == "__main__":
+    unittest.main()
