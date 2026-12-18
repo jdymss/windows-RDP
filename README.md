@@ -57,8 +57,7 @@ python app.py
 
 1. 将 `/root/Antigravity/Projects/windows-rdp-tool/` 推送到 GitHub 仓库的 `main` 或 `master` 分支（也可推送 `v*` 标签如 `v1.0.0`）。
 2. 打开 GitHub 仓库页面的 **Actions** 标签页，选择 **编译 Windows 远程桌面工具 EXE**（支持随时点击 **Run workflow** 手动触发）。
-3. 等待构建完成后，在工作流详情页底部的 **Artifacts** 中下载 `Windows远程桌面工具-exe` 压缩包，解压即可得到独立可运行的 `Windows远程桌面工具.exe`。
-4. 若通过 `git tag v1.0.0 && git push origin v1.0.0` 触发，还将自动在仓库 **Releases** 页面发布带 `.exe` 附件的版本。
+3. 等待构建完成后，工作流会自动根据仓库现有最高 `vX.Y.Z` 标签递增修订号（如 `v1.0.0` -> `v1.0.1`），将新版本号写入程序“关于”信息中，并自动在 [GitHub Releases](https://github.com/jdymss/windows-RDP/releases) 发布对应新版本的 `Windows远程桌面工具.exe`（也可在 Actions 页面 **Artifacts** 下载）。
 
 ### 方式三：本地 Windows 编译为独立单文件 `.exe`
 

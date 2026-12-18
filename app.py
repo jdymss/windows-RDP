@@ -12,8 +12,10 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, scrolledtext, ttk
 from typing import Callable, Optional
+import webbrowser
 
 import rdp_manager as rdp
+import version
 
 
 def _enable_high_dpi() -> None:
@@ -40,7 +42,7 @@ class RdpToolApp:
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Windows 远程桌面检测与端口修改工具")
+        self.root.title(f"{version.APP_NAME} {version.APP_VERSION}")
         self.root.geometry("800x880")
         self.root.minsize(740, 780)
         self._apply_window_icon()
@@ -105,7 +107,11 @@ class RdpToolApp:
         self.refresh_btn = ttk.Button(
             btn_box, text="刷新检测", command=self.refresh_status
         )
-        self.refresh_btn.pack(side=tk.LEFT)
+        self.refresh_btn.pack(side=tk.LEFT, padx=(0, 6))
+        self.about_btn = ttk.Button(
+            btn_box, text="关于", command=self._on_about
+        )
+        self.about_btn.pack(side=tk.LEFT)
 
         # 1. 状态总览卡片
         status_frame = ttk.LabelFrame(main, text=" 当前状态检测 ", padding=12)
@@ -660,6 +666,54 @@ class RdpToolApp:
             self.append_log(f"  {res.details}")
         if not res.success:
             messagebox.showerror("启动失败", res.message)
+
+    def _on_about(self) -> None:
+        win = tk.Toplevel(self.root)
+        win.title("关于本软件")
+        win.geometry("460x300")
+        win.resizable(False, False)
+        win.transient(self.root)
+        win.grab_set()
+
+        icon_path = _resolve_asset_path(os.path.join("assets", "app.ico"))
+        if os.path.exists(icon_path):
+            try:
+                win.iconbitmap(icon_path)
+            except Exception:
+                pass
+
+        frame = ttk.Frame(win, padding=18)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(frame, text=version.APP_NAME, style="Title.TLabel").pack(anchor=tk.W)
+        ttk.Label(
+            frame,
+            text=f"当前版本：{version.APP_VERSION}",
+            style="StatusOk.TLabel",
+        ).pack(anchor=tk.W, pady=(6, 8))
+
+        info_text = (
+            f"作者 / 版权：Copyright (c) 2026 {version.APP_AUTHOR}\n"
+            f"开源协议：{version.APP_LICENSE}\n"
+            "核心功能：Windows 远程桌面检测、端口修改、防火墙识别、\n"
+            "兼容加密模式、网域用户加入远程组、RDP 握手自检与画面测试。"
+        )
+        ttk.Label(frame, text=info_text, justify=tk.LEFT).pack(anchor=tk.W, pady=(0, 10))
+
+        link_row = ttk.Frame(frame)
+        link_row.pack(fill=tk.X, pady=(4, 12))
+        ttk.Button(
+            link_row,
+            text="访问 GitHub 主页",
+            command=lambda: webbrowser.open(version.APP_REPO_URL),
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(
+            link_row,
+            text="查看 Releases 更新",
+            command=lambda: webbrowser.open(version.APP_RELEASES_URL),
+        ).pack(side=tk.LEFT)
+
+        ttk.Button(frame, text="关闭", command=win.destroy).pack(anchor=tk.E)
 
 
 def main() -> None:

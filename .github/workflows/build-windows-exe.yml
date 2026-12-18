@@ -20,6 +20,35 @@ jobs:
     steps:
       - name: 检出仓库代码
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 计算并递增发布版本号
+        shell: pwsh
+        run: |
+          $ref = "${{ github.ref }}"
+          if ($ref -like "refs/tags/v*") {
+            $newTag = "${{ github.ref_name }}"
+          } else {
+            $tags = git tag --list "v*" --sort=-v:refname
+            $latest = $tags | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } | Select-Object -First 1
+            if (-not $latest) {
+              $newTag = "v1.0.0"
+            } else {
+              $parts = $latest.TrimStart('v').Split('.')
+              $major = [int]$parts[0]
+              $minor = [int]$parts[1]
+              $patch = [int]$parts[2] + 1
+              $newTag = "v$major.$minor.$patch"
+            }
+          }
+          Write-Host "本次发布版本号: $newTag"
+          "RELEASE_TAG=$newTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          $verFile = "version.py"
+          $content = Get-Content $verFile -Raw -Encoding utf8
+          $updated = $content -replace 'APP_VERSION = ".*"', "APP_VERSION = `"$newTag`""
+          Set-Content -Path $verFile -Value $updated -Encoding utf8 -NoNewline
 
       - name: 配置 Python 3.12
         uses: actions/setup-python@v5
@@ -50,7 +79,8 @@ jobs:
       - name: 发布或同步到 GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Windows 远程桌面工具 {0}', github.ref_name) || 'Windows 远程桌面工具（最新编译版）' }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: Windows 远程桌面工具 ${{ env.RELEASE_TAG }}
           files: dist/Windows远程桌面工具.exe
           generate_release_notes: true

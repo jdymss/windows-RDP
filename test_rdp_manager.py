@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import rdp_manager as rdp
+import version
 
 
 class TestPortValidation(unittest.TestCase):
@@ -280,6 +281,15 @@ class TestRdpSelfTestAndMstsc(unittest.TestCase):
         res = rdp.launch_mstsc_test(target_host="127.0.0.2", port=33890)
         self.assertTrue(res.success)
         mock_popen.assert_called_once_with(["mstsc.exe", "/v:127.0.0.2:33890"])
+
+
+class TestVersionMetadata(unittest.TestCase):
+    """版本信息模块测试。"""
+
+    def test_version_fields(self) -> None:
+        self.assertRegex(version.APP_VERSION, r"^v\d+\.\d+\.\d+$")
+        self.assertEqual(version.APP_LICENSE, "MIT License")
+        self.assertTrue(version.APP_REPO_URL.startswith("https://github.com/"))
 
 
 if __name__ == "__main__":
