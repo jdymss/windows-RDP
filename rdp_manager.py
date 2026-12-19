@@ -24,7 +24,9 @@ except ImportError:  # 非 Windows 环境（例如 Linux 下运行单元测试�
 
 
 TS_REG_PATH = r"SYSTEM\CurrentControlSet\Control\Terminal Server"
+TS_POLICY_REG_PATH = r"SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
 RDP_TCP_REG_PATH = r"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp"
+RDP_RELATED_SERVICES = ("TermService", "SessionEnv", "UmRdpService")
 DEFAULT_RDP_PORT = 3389
 CUSTOM_FW_RULE_PREFIX = "Antigravity-RDP-Port-"
 
@@ -49,6 +51,8 @@ class RdpStatus:
     port_listening: bool
     service_state: str  # RUNNING / STOPPED / UNKNOWN / ERROR
     service_start_type: str  # AUTO / DEMAND / DISABLED / UNKNOWN
+    related_services: dict[str, str]
+    policy_rdp_denied: Optional[bool]
     firewall_enabled: Optional[bool]
     firewall_allowed: Optional[bool]
     is_domain_joined: bool
@@ -258,28 +262,59 @@ def parse_sc_qc_output(output: str) -> str:
     return raw
 
 
-def get_termservice_status() -> tuple[str, str]:
-    """查询 TermService 服务运行状态与启动类型。"""
+def get_service_status(service_name: str) -> tuple[str, str]:
+    """查询指定 Windows 服务的运行状态与启动类型。"""
     if not is_windows():
         return "UNKNOWN", "UNKNOWN"
 
     state = "UNKNOWN"
     start_type = "UNKNOWN"
     try:
-        res = _run_cmd(["sc", "query", "TermService"])
+        res = _run_cmd(["sc", "query", service_name])
         if res.returncode == 0:
             state = parse_sc_query_output(res.stdout)
     except Exception:
         state = "ERROR"
 
     try:
-        res_qc = _run_cmd(["sc", "qc", "TermService"])
+        res_qc = _run_cmd(["sc", "qc", service_name])
         if res_qc.returncode == 0:
             start_type = parse_sc_qc_output(res_qc.stdout)
     except Exception:
         start_type = "UNKNOWN"
 
     return state, start_type
+
+
+def get_termservice_status() -> tuple[str, str]:
+    """查询 TermService 服务运行状态与启动类型。"""
+    return get_service_status("TermService")
+
+
+def ensure_rdp_services_running() -> tuple[bool, list[str]]:
+    """
+    确保远程桌面全部关联服务（TermService / SessionEnv / UmRdpService）
+    已解除禁用、设为自动启动并处于 RUNNING 状态。
+    """
+    logs: list[str] = []
+    all_running = True
+
+    for svc in RDP_RELATED_SERVICES:
+        _run_cmd(["sc", "config", svc, "start=", "auto"])
+        state, _ = get_service_status(svc)
+        if state != "RUNNING":
+            res_start = _run_cmd(["net", "start", svc], timeout=30)
+            new_state, _ = get_service_status(svc)
+            if res_start.returncode == 0 or new_state == "RUNNING":
+                logs.append(f"已将服务 {svc} 设为自动并启动（RUNNING）。")
+            else:
+                all_running = False
+                err = res_start.stderr.strip() or res_start.stdout.strip()
+                logs.append(f"启动服务 {svc} 失败（状态：{new_state}）：{err}")
+        else:
+            logs.append(f"服务 {svc} 已在运行（RUNNING）。")
+
+    return all_running, logs
 
 
 def is_firewall_enabled() -> Optional[bool]:
@@ -380,6 +415,8 @@ def detect_rdp_status() -> RdpStatus:
             port_listening=False,
             service_state="UNKNOWN",
             service_start_type="UNKNOWN",
+            related_services={},
+            policy_rdp_denied=None,
             firewall_enabled=None,
             firewall_allowed=None,
             is_domain_joined=False,
@@ -390,7 +427,12 @@ def detect_rdp_status() -> RdpStatus:
         )
 
     deny_val = _read_reg_dword(TS_REG_PATH, "fDenyTSConnections")
-    rdp_enabled = None if deny_val is None else (deny_val == 0)
+    policy_deny_val = _read_reg_dword(TS_POLICY_REG_PATH, "fDenyTSConnections")
+    policy_rdp_denied = None if policy_deny_val is None else (policy_deny_val == 1)
+    if policy_deny_val is not None:
+        rdp_enabled: Optional[bool] = (policy_deny_val == 0)
+    else:
+        rdp_enabled = None if deny_val is None else (deny_val == 0)
 
     nla_val = _read_reg_dword(RDP_TCP_REG_PATH, "UserAuthentication")
     nla_enabled = None if nla_val is None else (nla_val == 1)
@@ -401,6 +443,7 @@ def detect_rdp_status() -> RdpStatus:
     port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber")
     port_listening = is_port_listening(port) if port is not None else False
     service_state, service_start_type = get_termservice_status()
+    related_services = {svc: get_service_status(svc)[0] for svc in RDP_RELATED_SERVICES}
     firewall_enabled = is_firewall_enabled()
     firewall_allowed = check_firewall_port_allowed(port) if port is not None else None
     is_domain_joined, domain_name = get_domain_info()
@@ -417,6 +460,8 @@ def detect_rdp_status() -> RdpStatus:
         port_listening=port_listening,
         service_state=service_state,
         service_start_type=service_start_type,
+        related_services=related_services,
+        policy_rdp_denied=policy_rdp_denied,
         firewall_enabled=firewall_enabled,
         firewall_allowed=firewall_allowed,
         is_domain_joined=is_domain_joined,
@@ -507,18 +552,14 @@ def restart_termservice(log_cb: Optional[Callable[[str], None]] = None) -> Actio
             )
         time.sleep(1.0)
 
-    _log("正在启动 TermService 服务...")
-    res_start = _run_cmd(["net", "start", "TermService"], timeout=30)
-    if res_start.returncode != 0:
-        # 若服务已在启动中或已运行，再次核查状态
-        cur_state, _ = get_termservice_status()
-        if cur_state != "RUNNING":
-            return ActionResult(
-                False,
-                f"启动 TermService 失败：{res_start.stderr.strip() or res_start.stdout.strip()}",
-            )
+    _log("正在启动 TermService 及关联远程桌面服务...")
+    svc_ok, svc_logs = ensure_rdp_services_running()
+    for line in svc_logs:
+        _log(line)
+    if not svc_ok:
+        return ActionResult(False, "部分远程桌面相关服务未能启动，请查看日志详情。", "\n".join(svc_logs))
 
-    return ActionResult(True, "远程桌面服务（TermService）已重启并运行。")
+    return ActionResult(True, "远程桌面全部相关服务已重启并运行。", "\n".join(svc_logs))
 
 
 def set_rdp_enabled(enabled: bool, ensure_firewall: bool = True) -> ActionResult:
@@ -538,28 +579,36 @@ def set_rdp_enabled(enabled: bool, ensure_firewall: bool = True) -> ActionResult
 
     details: list[str] = ["已写入注册表允许远程连接（fDenyTSConnections = 0）。"]
 
+    # 若存在组策略 Policies 覆盖项，同步更新以避免策略强制禁用 RDP
+    policy_val = _read_reg_dword(TS_POLICY_REG_PATH, "fDenyTSConnections")
+    if policy_val is not None and policy_val != 0:
+        try:
+            _write_reg_dword(TS_POLICY_REG_PATH, "fDenyTSConnections", 0)
+            details.append("检测到组策略覆盖项（Policies\\fDenyTSConnections），已同步设为 0。")
+        except Exception as exc:
+            details.append(f"警告：组策略项 Policies\\fDenyTSConnections={policy_val} 修改失败（{exc}），可能被域控策略锁定。")
+
     port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber") or DEFAULT_RDP_PORT
 
-    # 确保服务为自动启动；若服务已运行但端口尚未监听，重启一次以立即绑定端口
-    _run_cmd(["sc", "config", "TermService", "start=", "auto"])
-    state, _ = get_termservice_status()
-    if state != "RUNNING":
-        res_start = _run_cmd(["net", "start", "TermService"], timeout=30)
-        if res_start.returncode != 0:
-            return ActionResult(
-                False,
-                f"注册表已开启，但启动 TermService 失败：{res_start.stderr.strip() or res_start.stdout.strip()}",
-            )
-        details.append("已启动 TermService 服务。")
-    elif not is_port_listening(port):
+    # 确保 TermService、SessionEnv、UmRdpService 全部启用并运行
+    svc_ok, svc_logs = ensure_rdp_services_running()
+    details.extend(svc_logs)
+    if not svc_ok:
+        return ActionResult(
+            False,
+            "注册表已开启，但部分远程桌面相关服务未能启动，请查看日志详情。",
+            "\n".join(details),
+        )
+
+    if not is_port_listening(port):
         svc_res = restart_termservice()
         if not svc_res.success:
             return ActionResult(
                 False,
-                f"注册表已开启，但重启 TermService 失败：{svc_res.message}",
+                f"注册表已开启，但重启远程桌面服务失败：{svc_res.message}",
                 "\n".join(details),
             )
-        details.append("检测到服务运行中但端口未监听，已重启 TermService 使端口生效。")
+        details.append("检测到服务运行中但端口未监听，已重启 TermService 及关联服务使端口生效。")
 
     # 等待端口就绪（最多约 3 秒）
     listening = False

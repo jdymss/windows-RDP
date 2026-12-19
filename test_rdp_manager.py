@@ -67,6 +67,7 @@ class TestRdpOperationsMocked(unittest.TestCase):
     @patch("rdp_manager._read_reg_dword")
     @patch("rdp_manager.is_port_listening", return_value=True)
     @patch("rdp_manager.get_termservice_status", return_value=("RUNNING", "AUTO"))
+    @patch("rdp_manager.get_service_status", return_value=("RUNNING", "AUTO"))
     @patch("rdp_manager.is_firewall_enabled", return_value=True)
     @patch("rdp_manager.check_firewall_port_allowed", return_value=True)
     @patch("rdp_manager.get_domain_info", return_value=(True, "CORP.LOCAL"))
@@ -79,13 +80,14 @@ class TestRdpOperationsMocked(unittest.TestCase):
         _mock_domain,
         _mock_fw,
         _mock_fw_enabled,
+        _mock_rel_svc,
         _mock_svc,
         _mock_listen,
         mock_reg,
         _mock_admin,
         _mock_win,
     ) -> None:
-        mock_reg.side_effect = [0, 1, 0, 1, 33890]
+        mock_reg.side_effect = [0, None, 1, 0, 1, 33890]
         st = rdp.detect_rdp_status()
         self.assertTrue(st.is_windows)
         self.assertTrue(st.is_admin)
@@ -110,12 +112,14 @@ class TestRdpOperationsMocked(unittest.TestCase):
     @patch("rdp_manager._write_reg_dword")
     @patch("rdp_manager._run_cmd")
     @patch("rdp_manager.get_termservice_status", return_value=("RUNNING", "AUTO"))
+    @patch("rdp_manager.ensure_rdp_services_running", return_value=(True, ["All running"]))
     @patch("rdp_manager.is_firewall_enabled", return_value=True)
     @patch("rdp_manager.time.sleep", return_value=None)
     def test_change_rdp_port_success(
         self,
         _mock_sleep,
         _mock_fw_enabled,
+        _mock_ensure_svc,
         _mock_svc,
         mock_cmd,
         mock_write,
@@ -155,9 +159,9 @@ class TestRdpOperationsMocked(unittest.TestCase):
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)
     @patch("rdp_manager._write_reg_dword")
-    @patch("rdp_manager._read_reg_dword", return_value=6535)
+    @patch("rdp_manager._read_reg_dword", side_effect=[None, 6535])
     @patch("rdp_manager._run_cmd")
-    @patch("rdp_manager.get_termservice_status", return_value=("RUNNING", "AUTO"))
+    @patch("rdp_manager.ensure_rdp_services_running", return_value=(True, ["TermService OK", "SessionEnv OK", "UmRdpService OK"]))
     @patch("rdp_manager.is_port_listening", side_effect=[False, True])
     @patch("rdp_manager.restart_termservice", return_value=rdp.ActionResult(True, "OK"))
     @patch("rdp_manager.ensure_firewall_rule", return_value=rdp.ActionResult(True, "FW OK"))
@@ -166,7 +170,7 @@ class TestRdpOperationsMocked(unittest.TestCase):
         _mock_fw,
         mock_restart,
         _mock_listen,
-        _mock_svc,
+        _mock_ensure,
         mock_cmd,
         _mock_read,
         _mock_write,
@@ -266,6 +270,8 @@ class TestRdpSelfTestAndMstsc(unittest.TestCase):
             port_listening=True,
             service_state="RUNNING",
             service_start_type="AUTO",
+            related_services={"TermService": "RUNNING", "SessionEnv": "RUNNING", "UmRdpService": "RUNNING"},
+            policy_rdp_denied=False,
             firewall_enabled=True,
             firewall_allowed=True,
             is_domain_joined=False,
@@ -291,6 +297,8 @@ class TestRdpSelfTestAndMstsc(unittest.TestCase):
             port_listening=True,
             service_state="RUNNING",
             service_start_type="AUTO",
+            related_services={"TermService": "RUNNING", "SessionEnv": "RUNNING", "UmRdpService": "RUNNING"},
+            policy_rdp_denied=False,
             firewall_enabled=False,
             firewall_allowed=False,
             is_domain_joined=False,

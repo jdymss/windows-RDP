@@ -481,16 +481,26 @@ class RdpToolApp:
             self.elevate_btn.configure(state=tk.NORMAL)
 
         # RDP 开关
-        if st.rdp_enabled is True:
+        if st.policy_rdp_denied is True:
+            self.lbl_rdp.configure(text="被组策略禁用 (Policies=1)", style="StatusErr.TLabel")
+        elif st.rdp_enabled is True:
             self.lbl_rdp.configure(text="已开启", style="StatusOk.TLabel")
         elif st.rdp_enabled is False:
             self.lbl_rdp.configure(text="已关闭", style="StatusErr.TLabel")
         else:
             self.lbl_rdp.configure(text="读取失败", style="StatusWarn.TLabel")
 
-        # 服务
-        svc_text = f"{st.service_state}（启动类型：{st.service_start_type}）"
-        svc_style = "StatusOk.TLabel" if st.service_state == "RUNNING" else "StatusErr.TLabel"
+        # 服务（包含 TermService / SessionEnv / UmRdpService）
+        stopped_rel = [k for k, v in st.related_services.items() if v != "RUNNING"]
+        if st.service_state == "RUNNING" and not stopped_rel:
+            svc_text = f"全部运行中（{st.service_start_type}）"
+            svc_style = "StatusOk.TLabel"
+        elif st.service_state == "RUNNING" and stopped_rel:
+            svc_text = f"部分未运行（{','.join(stopped_rel)}）"
+            svc_style = "StatusWarn.TLabel"
+        else:
+            svc_text = f"{st.service_state}（启动类型：{st.service_start_type}）"
+            svc_style = "StatusErr.TLabel"
         self.lbl_service.configure(text=svc_text, style=svc_style)
 
         # 端口
