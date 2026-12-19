@@ -16,11 +16,17 @@
   - Windows 防火墙当前端口入站放行状态
   - 本机内网/出口 IPv4 地址自动识别与一键复制（`IP:端口`）
 - **一键控制与兼容连接**：
-  - 开启远程桌面（自动写入注册表、设置服务自启并启动、放行防火墙）
+  - 开启远程桌面（自动写入注册表、启用 `TermService` / `SessionEnv` / `UmRdpService` 并**默认强制关闭 Windows 全部防火墙**）
+  - 一键强制关闭系统防火墙（域/专用/公用）
   - 关闭远程桌面
   - 开启/关闭 NLA 身份验证
-  - **允许任何加密方式连接（兼容模式）**：一键设置 `UserAuthentication=0`、`SecurityLayer=0`、`MinEncryptionLevel=1`，兼容旧版及各类第三方 RDP 客户端（同时支持一键恢复安全推荐模式）
+  - **允许任何加密方式连接（兼容模式）**：一键设置 `UserAuthentication=0`、`SecurityLayer=0`、`MinEncryptionLevel=0`，兼容旧版及各类第三方 RDP 客户端（同时支持一键恢复安全推荐模式）
   - 重启 `TermService` 服务
+- **RDP Wrapper 多用户并发与家庭版支持（融合 `stascorp/rdpwrap`）**：
+  - 实时检测 `ServiceDll` 接管状态、`termsrv.dll` 版本号与 `rdpwrap.ini` 适配情况
+  - 一键下载安装官方 `RDPWrap-v1.6.2` 并自动拉取社区最新 `rdpwrap.ini`
+  - 一键切换多用户/同账号并发远程会话（`fSingleSessionPerUser = 0`）
+  - 一键卸载并还原系统原生 `termsrv.dll`，支持联动 `RDPCheck.exe` 测试
 - **远程桌面用户组管理**：
   - 支持将网域用户或组（如 `CORP\zhangsan`、`zhangsan@corp.com`、`CORP\Domain Users`）及本机用户加入 `Remote Desktop Users`（通过 SID `S-1-5-32-555` 兼容中英文系统）
   - 支持查看当前组成员并移除选中成员
@@ -37,6 +43,8 @@
 
 - `app.py`：Tkinter 图形界面入口
 - `rdp_manager.py`：核心检测、注册表读写、服务与防火墙管理模块（仅依赖 Python 标准库）
+- `rdpwrap_manager.py`：RDP Wrapper（`stascorp/rdpwrap`）集成管理模块
+- `version.py`：软件版本与开源元数据
 - `test_rdp_manager.py`：核心逻辑单元测试
 - `启动工具.bat`：Windows 下双击直接运行工具
 - `build_exe.bat`：Windows 下使用 PyInstaller 一键编译为单文件 `.exe`（带 `--uac-admin` 管理员权限清单）

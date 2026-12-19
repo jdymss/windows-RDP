@@ -471,6 +471,42 @@ def detect_rdp_status() -> RdpStatus:
     )
 
 
+def disable_all_firewalls() -> ActionResult:
+    """
+    强制关闭 Windows 全部配置文件防火墙（域、专用、公用）。
+    """
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法关闭防火墙。")
+    if not is_admin():
+        return ActionResult(False, "需要管理员权限才能关闭 Windows 防火墙。")
+
+    logs: list[str] = []
+    res_netsh = _run_cmd(["netsh", "advfirewall", "set", "allprofiles", "state", "off"], timeout=15)
+    if res_netsh.returncode == 0:
+        logs.append("已通过 netsh 强制关闭所有配置文件防火墙（域/专用/公用）。")
+    else:
+        logs.append(f"netsh 关闭返回：{(res_netsh.stderr or res_netsh.stdout).strip()}")
+
+    res_ps = _run_cmd(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False -ErrorAction SilentlyContinue",
+        ],
+        timeout=15,
+    )
+    if res_ps.returncode == 0:
+        logs.append("已通过 PowerShell 同步关闭 Domain/Private/Public 防火墙。")
+
+    fw_state = is_firewall_enabled()
+    if fw_state is False:
+        return ActionResult(True, "已强制关闭 Windows 防火墙。", "\n".join(logs))
+    if res_netsh.returncode == 0 or res_ps.returncode == 0:
+        return ActionResult(True, "已执行强制关闭 Windows 防火墙命令。", "\n".join(logs))
+    return ActionResult(False, "强制关闭 Windows 防火墙失败，请检查权限或组策略限制。", "\n".join(logs))
+
+
 def ensure_firewall_rule(port: int) -> ActionResult:
     """
     为指定端口添加 Windows 防火墙 TCP/UDP 入站放行规则，
@@ -562,8 +598,12 @@ def restart_termservice(log_cb: Optional[Callable[[str], None]] = None) -> Actio
     return ActionResult(True, "远程桌面全部相关服务已重启并运行。", "\n".join(svc_logs))
 
 
-def set_rdp_enabled(enabled: bool, ensure_firewall: bool = True) -> ActionResult:
-    """开启或关闭 Windows 远程桌面，并按需配置服务与防火墙。"""
+def set_rdp_enabled(
+    enabled: bool,
+    ensure_firewall: bool = True,
+    force_disable_firewall: bool = True,
+) -> ActionResult:
+    """开启或关闭 Windows 远程桌面，并按需配置服务与强制关闭防火墙。"""
     if not is_windows():
         return ActionResult(False, "当前非 Windows 系统，无法修改远程桌面设置。")
     if not is_admin():
@@ -618,7 +658,12 @@ def set_rdp_enabled(enabled: bool, ensure_firewall: bool = True) -> ActionResult
             break
         time.sleep(0.5)
 
-    if ensure_firewall:
+    if force_disable_firewall:
+        fw_off_res = disable_all_firewalls()
+        if not fw_off_res.success:
+            return ActionResult(False, fw_off_res.message, "\n".join(details))
+        details.append(fw_off_res.message)
+    elif ensure_firewall:
         fw_res = ensure_firewall_rule(port)
         if not fw_res.success:
             return ActionResult(False, fw_res.message, "\n".join(details))

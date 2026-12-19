@@ -57,7 +57,7 @@ jobs:
 
       - name: 运行单元测试
         run: |
-          python -m py_compile rdp_manager.py app.py test_rdp_manager.py
+          python -m py_compile version.py rdp_manager.py rdpwrap_manager.py app.py test_rdp_manager.py
           python -m unittest -v test_rdp_manager.py
 
       - name: 安装 PyInstaller

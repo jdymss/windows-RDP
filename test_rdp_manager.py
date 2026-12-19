@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import rdp_manager as rdp
+import rdpwrap_manager as rdpwrap
 import version
 
 
@@ -164,10 +167,10 @@ class TestRdpOperationsMocked(unittest.TestCase):
     @patch("rdp_manager.ensure_rdp_services_running", return_value=(True, ["TermService OK", "SessionEnv OK", "UmRdpService OK"]))
     @patch("rdp_manager.is_port_listening", side_effect=[False, True])
     @patch("rdp_manager.restart_termservice", return_value=rdp.ActionResult(True, "OK"))
-    @patch("rdp_manager.ensure_firewall_rule", return_value=rdp.ActionResult(True, "FW OK"))
+    @patch("rdp_manager.disable_all_firewalls", return_value=rdp.ActionResult(True, "FW OFF OK"))
     def test_enable_rdp_restarts_service_when_not_listening(
         self,
-        _mock_fw,
+        mock_fw_off,
         mock_restart,
         _mock_listen,
         _mock_ensure,
@@ -181,6 +184,7 @@ class TestRdpOperationsMocked(unittest.TestCase):
         res = rdp.set_rdp_enabled(True)
         self.assertTrue(res.success)
         mock_restart.assert_called_once()
+        mock_fw_off.assert_called_once()
         self.assertIn("已重启 TermService", res.details)
 
 
@@ -335,6 +339,50 @@ class TestVersionMetadata(unittest.TestCase):
         ]
         self.assertFalse(rdp.is_firewall_enabled())
 
+
+class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
+    """RDP Wrapper 集成管理与强制关闭防火墙测试。"""
+
+    def test_check_ini_supports_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_file = os.path.join(tmpdir, "rdpwrap.ini")
+            with open(ini_file, "w", encoding="utf-8") as f:
+                f.write("[Main]\nUpdated=2026-01-01\n[10.0.19041.3636]\nSingleUserPatch.x64=1\n")
+            self.assertTrue(rdpwrap.check_ini_supports_version(ini_file, "10.0.19041.3636"))
+            self.assertFalse(rdpwrap.check_ini_supports_version(ini_file, "10.0.22621.9999"))
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._write_reg_dword")
+    def test_set_multi_session_enabled(self, mock_write, _mock_admin, _mock_win) -> None:
+        res = rdpwrap.set_multi_session_enabled(True)
+        self.assertTrue(res.success)
+        mock_write.assert_called_once_with(rdp.TS_REG_PATH, "fSingleSessionPerUser", 0)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._run_cmd")
+    @patch("rdp_manager.is_firewall_enabled", return_value=False)
+    def test_disable_all_firewalls(self, _mock_fw, mock_cmd, _mock_admin, _mock_win) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="Ok.", stderr="")
+        res = rdp.disable_all_firewalls()
+        self.assertTrue(res.success)
+        self.assertIn("强制关闭", res.message)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdpwrap_manager._write_reg_expand_str")
+    @patch("rdp_manager.restart_termservice", return_value=rdp.ActionResult(True, "OK", "Restarted"))
+    def test_uninstall_rdpwrap_restores_termsrv(self, _mock_restart, mock_write_str, _mock_admin, _mock_win) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res = rdpwrap.uninstall_rdpwrap(install_dir=tmpdir)
+            self.assertTrue(res.success)
+            mock_write_str.assert_called_once_with(
+                rdpwrap.TERMSRV_SVC_PARAM_REG,
+                "ServiceDll",
+                r"%SystemRoot%\System32\termsrv.dll",
+            )
+
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager._run_cmd")
     def test_is_firewall_enabled_netsh_fallback(self, mock_cmd, _mock_win) -> None:
@@ -349,6 +397,50 @@ class TestVersionMetadata(unittest.TestCase):
             ),
         ]
         self.assertFalse(rdp.is_firewall_enabled())
+
+
+class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
+    """RDP Wrapper 集成管理与强制关闭防火墙测试。"""
+
+    def test_check_ini_supports_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_file = os.path.join(tmpdir, "rdpwrap.ini")
+            with open(ini_file, "w", encoding="utf-8") as f:
+                f.write("[Main]\nUpdated=2026-01-01\n[10.0.19041.3636]\nSingleUserPatch.x64=1\n")
+            self.assertTrue(rdpwrap.check_ini_supports_version(ini_file, "10.0.19041.3636"))
+            self.assertFalse(rdpwrap.check_ini_supports_version(ini_file, "10.0.22621.9999"))
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._write_reg_dword")
+    def test_set_multi_session_enabled(self, mock_write, _mock_admin, _mock_win) -> None:
+        res = rdpwrap.set_multi_session_enabled(True)
+        self.assertTrue(res.success)
+        mock_write.assert_called_once_with(rdp.TS_REG_PATH, "fSingleSessionPerUser", 0)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._run_cmd")
+    @patch("rdp_manager.is_firewall_enabled", return_value=False)
+    def test_disable_all_firewalls(self, _mock_fw, mock_cmd, _mock_admin, _mock_win) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="Ok.", stderr="")
+        res = rdp.disable_all_firewalls()
+        self.assertTrue(res.success)
+        self.assertIn("强制关闭", res.message)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdpwrap_manager._write_reg_expand_str")
+    @patch("rdp_manager.restart_termservice", return_value=rdp.ActionResult(True, "OK", "Restarted"))
+    def test_uninstall_rdpwrap_restores_termsrv(self, _mock_restart, mock_write_str, _mock_admin, _mock_win) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res = rdpwrap.uninstall_rdpwrap(install_dir=tmpdir)
+            self.assertTrue(res.success)
+            mock_write_str.assert_called_once_with(
+                rdpwrap.TERMSRV_SVC_PARAM_REG,
+                "ServiceDll",
+                r"%SystemRoot%\System32\termsrv.dll",
+            )
 
 
 if __name__ == "__main__":
