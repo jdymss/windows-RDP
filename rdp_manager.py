@@ -26,7 +26,9 @@ except ImportError:  # 非 Windows 环境（例如 Linux 下运行单元测试�
 TS_REG_PATH = r"SYSTEM\CurrentControlSet\Control\Terminal Server"
 TS_POLICY_REG_PATH = r"SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
 RDP_TCP_REG_PATH = r"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp"
+RDP_DEP_SERVICES = ("CryptSvc", "KeyIso")
 RDP_RELATED_SERVICES = ("TermService", "SessionEnv", "UmRdpService")
+RDP_ALL_REQUIRED_SERVICES = RDP_DEP_SERVICES + RDP_RELATED_SERVICES
 DEFAULT_RDP_PORT = 3389
 CUSTOM_FW_RULE_PREFIX = "Antigravity-RDP-Port-"
 
@@ -293,26 +295,27 @@ def get_termservice_status() -> tuple[str, str]:
 
 def ensure_rdp_services_running() -> tuple[bool, list[str]]:
     """
-    确保远程桌面全部关联服务（TermService / SessionEnv / UmRdpService）
+    按依赖顺序确保远程桌面全部必要服务
+    （CryptSvc / KeyIso / SessionEnv / UmRdpService / TermService）
     已解除禁用、设为自动启动并处于 RUNNING 状态。
     """
     logs: list[str] = []
     all_running = True
 
-    for svc in RDP_RELATED_SERVICES:
+    for svc in RDP_ALL_REQUIRED_SERVICES:
         _run_cmd(["sc", "config", svc, "start=", "auto"])
         state, _ = get_service_status(svc)
         if state != "RUNNING":
             res_start = _run_cmd(["net", "start", svc], timeout=30)
             new_state, _ = get_service_status(svc)
             if res_start.returncode == 0 or new_state == "RUNNING":
-                logs.append(f"已将服务 {svc} 设为自动并启动（RUNNING）。")
+                logs.append(f"已将必要服务 {svc} 设为自动并启动（RUNNING）。")
             else:
                 all_running = False
                 err = res_start.stderr.strip() or res_start.stdout.strip()
-                logs.append(f"启动服务 {svc} 失败（状态：{new_state}）：{err}")
+                logs.append(f"启动必要服务 {svc} 失败（状态：{new_state}）：{err}")
         else:
-            logs.append(f"服务 {svc} 已在运行（RUNNING）。")
+            logs.append(f"必要服务 {svc} 已在运行（RUNNING）。")
 
     return all_running, logs
 
@@ -443,7 +446,7 @@ def detect_rdp_status() -> RdpStatus:
     port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber")
     port_listening = is_port_listening(port) if port is not None else False
     service_state, service_start_type = get_termservice_status()
-    related_services = {svc: get_service_status(svc)[0] for svc in RDP_RELATED_SERVICES}
+    related_services = {svc: get_service_status(svc)[0] for svc in RDP_ALL_REQUIRED_SERVICES}
     firewall_enabled = is_firewall_enabled()
     firewall_allowed = check_firewall_port_allowed(port) if port is not None else None
     is_domain_joined, domain_name = get_domain_info()

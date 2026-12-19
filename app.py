@@ -206,7 +206,7 @@ class RdpToolApp:
 
         self.btn_restart_svc = ttk.Button(
             ctrl_row1,
-            text="重启 RDP 服务",
+            text="启动/重启必要服务",
             command=self._on_restart_service,
         )
         self.btn_restart_svc.pack(side=tk.LEFT)
@@ -579,16 +579,16 @@ class RdpToolApp:
         else:
             self.lbl_rdp.configure(text="读取失败", style="StatusWarn.TLabel")
 
-        # 服务（包含 TermService / SessionEnv / UmRdpService）
+        # 服务（包含 CryptSvc / KeyIso / TermService / SessionEnv / UmRdpService）
         stopped_rel = [k for k, v in st.related_services.items() if v != "RUNNING"]
         if st.service_state == "RUNNING" and not stopped_rel:
-            svc_text = f"全部运行中（{st.service_start_type}）"
+            svc_text = f"必要服务全部运行（{st.service_start_type}）"
             svc_style = "StatusOk.TLabel"
         elif st.service_state == "RUNNING" and stopped_rel:
-            svc_text = f"部分未运行（{','.join(stopped_rel)}）"
+            svc_text = f"缺少服务（{','.join(stopped_rel)}）"
             svc_style = "StatusWarn.TLabel"
         else:
-            svc_text = f"{st.service_state}（启动类型：{st.service_start_type}）"
+            svc_text = f"{st.service_state}（未运行：{','.join(stopped_rel) or 'TermService'}）"
             svc_style = "StatusErr.TLabel"
         self.lbl_service.configure(text=svc_text, style=svc_style)
 
