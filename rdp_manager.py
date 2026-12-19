@@ -203,13 +203,25 @@ def get_local_ipv4_addresses() -> list[str]:
 
 
 def is_port_listening(port: int, host: str = "127.0.0.1", timeout: float = 0.4) -> bool:
-    """检测本机指定 TCP 端口是否处于监听状态。"""
+    """检测本机指定 TCP 端口是否处于监听状态（结合 Socket 探测与 netstat 监听核查）。"""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
-            return sock.connect_ex((host, port)) == 0
+            if sock.connect_ex((host, port)) == 0:
+                return True
     except OSError:
-        return False
+        pass
+
+    if is_windows():
+        try:
+            res = _run_cmd(["netstat", "-ano", "-p", "TCP"], timeout=8)
+            if res.returncode == 0:
+                pattern = re.compile(rf"^\s*TCP\s+\S+:{port}\s+\S+\s+LISTENING\b", re.IGNORECASE | re.MULTILINE)
+                if pattern.search(res.stdout):
+                    return True
+        except Exception:
+            pass
+    return False
 
 
 def is_port_in_use(port: int) -> bool:
@@ -526,7 +538,9 @@ def set_rdp_enabled(enabled: bool, ensure_firewall: bool = True) -> ActionResult
 
     details: list[str] = ["已写入注册表允许远程连接（fDenyTSConnections = 0）。"]
 
-    # 确保服务为自动启动且正在运行
+    port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber") or DEFAULT_RDP_PORT
+
+    # 确保服务为自动启动；若服务已运行但端口尚未监听，重启一次以立即绑定端口
     _run_cmd(["sc", "config", "TermService", "start=", "auto"])
     state, _ = get_termservice_status()
     if state != "RUNNING":
@@ -537,13 +551,32 @@ def set_rdp_enabled(enabled: bool, ensure_firewall: bool = True) -> ActionResult
                 f"注册表已开启，但启动 TermService 失败：{res_start.stderr.strip() or res_start.stdout.strip()}",
             )
         details.append("已启动 TermService 服务。")
+    elif not is_port_listening(port):
+        svc_res = restart_termservice()
+        if not svc_res.success:
+            return ActionResult(
+                False,
+                f"注册表已开启，但重启 TermService 失败：{svc_res.message}",
+                "\n".join(details),
+            )
+        details.append("检测到服务运行中但端口未监听，已重启 TermService 使端口生效。")
+
+    # 等待端口就绪（最多约 3 秒）
+    listening = False
+    for _ in range(6):
+        if is_port_listening(port):
+            listening = True
+            break
+        time.sleep(0.5)
 
     if ensure_firewall:
-        port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber") or DEFAULT_RDP_PORT
         fw_res = ensure_firewall_rule(port)
         if not fw_res.success:
             return ActionResult(False, fw_res.message, "\n".join(details))
         details.append(fw_res.message)
+
+    if not listening:
+        details.append(f"提示：端口 {port} 暂未检测到监听，请检查域组策略是否限制远程桌面或点击“刷新检测”确认。")
 
     return ActionResult(True, "远程桌面已开启并就绪。", "\n".join(details))
 

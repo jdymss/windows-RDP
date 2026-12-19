@@ -152,6 +152,33 @@ class TestRdpOperationsMocked(unittest.TestCase):
         self.assertFalse(res.success)
         self.assertIn("管理员", res.message)
 
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._write_reg_dword")
+    @patch("rdp_manager._read_reg_dword", return_value=6535)
+    @patch("rdp_manager._run_cmd")
+    @patch("rdp_manager.get_termservice_status", return_value=("RUNNING", "AUTO"))
+    @patch("rdp_manager.is_port_listening", side_effect=[False, True])
+    @patch("rdp_manager.restart_termservice", return_value=rdp.ActionResult(True, "OK"))
+    @patch("rdp_manager.ensure_firewall_rule", return_value=rdp.ActionResult(True, "FW OK"))
+    def test_enable_rdp_restarts_service_when_not_listening(
+        self,
+        _mock_fw,
+        mock_restart,
+        _mock_listen,
+        _mock_svc,
+        mock_cmd,
+        _mock_read,
+        _mock_write,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        res = rdp.set_rdp_enabled(True)
+        self.assertTrue(res.success)
+        mock_restart.assert_called_once()
+        self.assertIn("已重启 TermService", res.details)
+
 
 class TestEncryptionAndDomainGroup(unittest.TestCase):
     """允许任何加密方式连接与网域用户加入远程组测试。"""
