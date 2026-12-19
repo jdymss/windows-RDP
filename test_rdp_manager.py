@@ -215,6 +215,14 @@ class TestEncryptionAndDomainGroup(unittest.TestCase):
 
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager.ensure_rdp_services_running", return_value=(True, ["[正常] TermService -> RUNNING"]))
+    def test_start_required_rdp_services(self, _mock_ensure, _mock_admin, _mock_win) -> None:
+        res = rdp.start_required_rdp_services()
+        self.assertTrue(res.success)
+        self.assertIn("已启动", res.message)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
     @patch("rdp_manager._run_cmd")
     def test_add_and_remove_domain_user(self, mock_cmd, _mock_admin, _mock_win) -> None:
         mock_cmd.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
@@ -361,6 +369,14 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
 
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager.ensure_rdp_services_running", return_value=(True, ["[正常] TermService -> RUNNING"]))
+    def test_start_required_rdp_services(self, _mock_ensure, _mock_admin, _mock_win) -> None:
+        res = rdp.start_required_rdp_services()
+        self.assertTrue(res.success)
+        self.assertIn("已启动", res.message)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
     @patch("rdp_manager._run_cmd")
     @patch("rdp_manager.is_firewall_enabled", return_value=False)
     def test_disable_all_firewalls(self, _mock_fw, mock_cmd, _mock_admin, _mock_win) -> None:
@@ -417,6 +433,14 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
         res = rdpwrap.set_multi_session_enabled(True)
         self.assertTrue(res.success)
         mock_write.assert_called_once_with(rdp.TS_REG_PATH, "fSingleSessionPerUser", 0)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager.ensure_rdp_services_running", return_value=(True, ["[正常] TermService -> RUNNING"]))
+    def test_start_required_rdp_services(self, _mock_ensure, _mock_admin, _mock_win) -> None:
+        res = rdp.start_required_rdp_services()
+        self.assertTrue(res.success)
+        self.assertIn("已启动", res.message)
 
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)

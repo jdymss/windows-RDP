@@ -204,9 +204,17 @@ class RdpToolApp:
         )
         self.btn_toggle_nla.pack(side=tk.LEFT, padx=(0, 8))
 
+        self.btn_start_req_svc = ttk.Button(
+            ctrl_row1,
+            text="启动必要远程服务",
+            style="Primary.TButton",
+            command=self._on_start_required_services,
+        )
+        self.btn_start_req_svc.pack(side=tk.LEFT, padx=(0, 8))
+
         self.btn_restart_svc = ttk.Button(
             ctrl_row1,
-            text="启动/重启必要服务",
+            text="重启 RDP 服务",
             command=self._on_restart_service,
         )
         self.btn_restart_svc.pack(side=tk.LEFT)
@@ -488,6 +496,7 @@ class RdpToolApp:
             self.btn_enable_rdp,
             self.btn_disable_rdp,
             self.btn_toggle_nla,
+            self.btn_start_req_svc,
             self.btn_restart_svc,
             self.btn_allow_any_enc,
             self.btn_safe_enc,
@@ -855,6 +864,17 @@ class RdpToolApp:
             return
         self.append_log(f"正在将 {member} 从远程桌面组移除...")
         self._run_async(lambda: rdp.remove_user_from_rdp_group(member), self._handle_action_result)
+
+    def _on_start_required_services(self) -> None:
+        if not self._check_admin_before_write():
+            return
+        self.append_log("正在解除禁用并启动全部必要远程服务...")
+        self._run_async(
+            lambda: rdp.start_required_rdp_services(
+                log_cb=lambda m: self.root.after(0, lambda msg=m: self.append_log(msg))
+            ),
+            self._handle_action_result,
+        )
 
     def _on_restart_service(self) -> None:
         if not self._check_admin_before_write():

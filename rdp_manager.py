@@ -293,7 +293,9 @@ def get_termservice_status() -> tuple[str, str]:
     return get_service_status("TermService")
 
 
-def ensure_rdp_services_running() -> tuple[bool, list[str]]:
+def ensure_rdp_services_running(
+    log_cb: Optional[Callable[[str], None]] = None,
+) -> tuple[bool, list[str]]:
     """
     按依赖顺序确保远程桌面全部必要服务
     （CryptSvc / KeyIso / SessionEnv / UmRdpService / TermService）
@@ -302,22 +304,51 @@ def ensure_rdp_services_running() -> tuple[bool, list[str]]:
     logs: list[str] = []
     all_running = True
 
+    def _log(msg: str) -> None:
+        logs.append(msg)
+        if log_cb:
+            log_cb(msg)
+
     for svc in RDP_ALL_REQUIRED_SERVICES:
         _run_cmd(["sc", "config", svc, "start=", "auto"])
         state, _ = get_service_status(svc)
         if state != "RUNNING":
+            _log(f"正在启动必要远程服务 {svc}...")
             res_start = _run_cmd(["net", "start", svc], timeout=30)
             new_state, _ = get_service_status(svc)
             if res_start.returncode == 0 or new_state == "RUNNING":
-                logs.append(f"已将必要服务 {svc} 设为自动并启动（RUNNING）。")
+                _log(f"[已启动] {svc} -> RUNNING（自动启动）")
             else:
                 all_running = False
                 err = res_start.stderr.strip() or res_start.stdout.strip()
-                logs.append(f"启动必要服务 {svc} 失败（状态：{new_state}）：{err}")
+                _log(f"[失败] {svc} 未能启动（当前状态：{new_state}）：{err}")
         else:
-            logs.append(f"必要服务 {svc} 已在运行（RUNNING）。")
+            _log(f"[正常] {svc} -> RUNNING")
 
     return all_running, logs
+
+
+def start_required_rdp_services(
+    log_cb: Optional[Callable[[str], None]] = None,
+) -> ActionResult:
+    """一键解除禁用并启动所有必要的远程桌面相关服务。"""
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法启动远程桌面必要服务。")
+    if not is_admin():
+        return ActionResult(False, "请先以管理员身份运行本工具。")
+
+    all_ok, logs = ensure_rdp_services_running(log_cb=log_cb)
+    if all_ok:
+        return ActionResult(
+            True,
+            "全部必要的远程桌面服务已启动并设为自动运行。",
+            "\n".join(logs),
+        )
+    return ActionResult(
+        False,
+        "部分必要远程服务启动失败，请查看详情排查。",
+        "\n".join(logs),
+    )
 
 
 def is_firewall_enabled() -> Optional[bool]:
