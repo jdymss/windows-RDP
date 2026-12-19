@@ -98,4 +98,3 @@ dist\NovaRDP.exe
 
 ## 开源协议
 > 开源协议：本项目基于 [MIT License](LICENSE) 开源 | 预编译程序下载：[GitHub Releases](https://github.com/jdymss/windows-RDP/releases)
-本项目采用 **[MIT License](LICENSE)** 开源协议，允许自由使用、修改与分发，详情请参阅仓库根目录下的 [LICENSE](LICENSE) 文件。
