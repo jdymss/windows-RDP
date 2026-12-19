@@ -176,7 +176,7 @@ class TestEncryptionAndDomainGroup(unittest.TestCase):
         self.assertEqual(mock_write.call_count, 3)
         mock_write.assert_any_call(rdp.RDP_TCP_REG_PATH, "UserAuthentication", 0)
         mock_write.assert_any_call(rdp.RDP_TCP_REG_PATH, "SecurityLayer", 0)
-        mock_write.assert_any_call(rdp.RDP_TCP_REG_PATH, "MinEncryptionLevel", 1)
+        mock_write.assert_any_call(rdp.RDP_TCP_REG_PATH, "MinEncryptionLevel", 0)
 
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)
@@ -290,6 +290,30 @@ class TestVersionMetadata(unittest.TestCase):
         self.assertRegex(version.APP_VERSION, r"^v\d+\.\d+\.\d+$")
         self.assertEqual(version.APP_LICENSE, "MIT License")
         self.assertTrue(version.APP_REPO_URL.startswith("https://github.com/"))
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager._run_cmd")
+    def test_is_firewall_enabled_all_off(self, mock_cmd, _mock_win) -> None:
+        mock_cmd.side_effect = [
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="STATE : 4 RUNNING", stderr=""),
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="Domain=False;Private=False;Public=False", stderr=""),
+        ]
+        self.assertFalse(rdp.is_firewall_enabled())
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager._run_cmd")
+    def test_is_firewall_enabled_netsh_fallback(self, mock_cmd, _mock_win) -> None:
+        mock_cmd.side_effect = [
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="STATE : 4 RUNNING", stderr=""),
+            subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="err"),
+            subprocess.CompletedProcess(
+                args=[],
+                returncode=0,
+                stdout="Domain Profile Settings:\nState OFF\nPrivate Profile Settings:\nState OFF\n",
+                stderr="",
+            ),
+        ]
+        self.assertFalse(rdp.is_firewall_enabled())
 
 
 if __name__ == "__main__":

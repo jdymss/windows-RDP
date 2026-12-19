@@ -271,35 +271,49 @@ def get_termservice_status() -> tuple[str, str]:
 
 
 def is_firewall_enabled() -> Optional[bool]:
-    """检测 Windows 防火墙（域/专用/公用）是否处于开启状态。"""
+    """
+    精确检测 Windows 防火墙（域/专用/公用）是否处于开启状态。
+    """
     if not is_windows():
         return None
 
+    # 1. 若防火墙核心服务 mpssvc 未运行，防火墙必定处于关闭状态
+    try:
+        svc_res = _run_cmd(["sc", "query", "mpssvc"], timeout=8)
+        if svc_res.returncode == 0 and parse_sc_query_output(svc_res.stdout) != "RUNNING":
+            return False
+    except Exception:
+        pass
+
+    # 2. 使用 PowerShell 查询所有防火墙配置文件状态
     try:
         res = _run_cmd(
             [
                 "powershell",
                 "-NoProfile",
                 "-Command",
-                "(Get-NetFirewallProfile -ErrorAction Stop | Where-Object { $_.Enabled -eq $true }).Count",
+                (
+                    "(Get-NetFirewallProfile -ErrorAction Stop | "
+                    "ForEach-Object { \"$($_.Name)=$($_.Enabled)\" }) -join ';'"
+                ),
             ],
             timeout=10,
         )
-        if res.returncode == 0:
-            val = res.stdout.strip().splitlines()[-1].strip()
-            if val.isdigit():
-                return int(val) > 0
+        if res.returncode == 0 and "=" in res.stdout:
+            pairs = [p.strip() for p in res.stdout.strip().splitlines()[-1].split(";") if "=" in p]
+            if pairs:
+                enabled_flags = [p.split("=", 1)[1].strip().lower() in ("true", "1") for p in pairs]
+                return any(enabled_flags)
     except Exception:
         pass
 
+    # 3. 回退 netsh：使用正则精确匹配 State/状态 行，避免误命中其他单词中的 ON
     try:
         res = _run_cmd(["netsh", "advfirewall", "show", "allprofiles", "state"], timeout=10)
         if res.returncode == 0:
-            out = res.stdout.upper()
-            if "ON" in out or "启用" in res.stdout:
-                return True
-            if "OFF" in out or "关闭" in res.stdout:
-                return False
+            states = re.findall(r"(?:State|状态)\s+(ON|OFF|启用|关闭)", res.stdout, re.IGNORECASE)
+            if states:
+                return any(s.upper() in ("ON", "启用") for s in states)
     except Exception:
         pass
     return None
@@ -556,7 +570,7 @@ def set_allow_any_encryption(allow_any: bool = True) -> ActionResult:
     allow_any=True（兼容模式）：
     - UserAuthentication = 0（关闭强制 NLA）
     - SecurityLayer = 0（使用 RDP 安全层，允许任意加密协商）
-    - MinEncryptionLevel = 1（低加密级别，兼容所有旧版/第三方客户端）
+    - MinEncryptionLevel = 0（最低加密级别设为 0，允许任何加密方式连接）
 
     allow_any=False（推荐安全模式）：
     - UserAuthentication = 1（开启 NLA）
@@ -572,11 +586,11 @@ def set_allow_any_encryption(allow_any: bool = True) -> ActionResult:
         if allow_any:
             _write_reg_dword(RDP_TCP_REG_PATH, "UserAuthentication", 0)
             _write_reg_dword(RDP_TCP_REG_PATH, "SecurityLayer", 0)
-            _write_reg_dword(RDP_TCP_REG_PATH, "MinEncryptionLevel", 1)
+            _write_reg_dword(RDP_TCP_REG_PATH, "MinEncryptionLevel", 0)
             return ActionResult(
                 True,
                 "已设置为允许任何加密方式连接（兼容模式）。",
-                "已更新：UserAuthentication=0, SecurityLayer=0, MinEncryptionLevel=1",
+                "已更新：UserAuthentication=0, SecurityLayer=0, MinEncryptionLevel=0",
             )
 
         _write_reg_dword(RDP_TCP_REG_PATH, "UserAuthentication", 1)

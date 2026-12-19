@@ -466,7 +466,7 @@ class RdpToolApp:
             self.lbl_fw.configure(text="未知", style="StatusWarn.TLabel")
 
         # 加密与安全层
-        if st.nla_enabled is False and st.security_layer == 0 and st.min_encryption_level == 1:
+        if st.nla_enabled is False and st.security_layer == 0 and st.min_encryption_level == 0:
             self.lbl_enc.configure(text="允许任何加密方式（兼容）", style="StatusOk.TLabel")
         elif st.security_layer is not None or st.min_encryption_level is not None:
             self.lbl_enc.configure(
