@@ -34,7 +34,7 @@ python -m PyInstaller ^
     --uac-admin ^
     --icon "assets\app.ico" ^
     --add-data "assets\app.ico;assets" ^
-    --name "Windows远程桌面工具" ^
+    --name "NovaRDP" ^
     app.py
 
 if errorlevel 1 (
@@ -46,6 +46,6 @@ if errorlevel 1 (
 
 echo.
 echo [完成] 编译成功！输出文件位于：
-echo   %~dp0dist\Windows远程桌面工具.exe
+echo   %~dp0dist\NovaRDP.exe
 echo.
 pause

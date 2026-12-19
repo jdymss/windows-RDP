@@ -57,14 +57,14 @@ python app.py
 
 1. 将 `/root/Antigravity/Projects/windows-rdp-tool/` 推送到 GitHub 仓库的 `main` 或 `master` 分支（也可推送 `v*` 标签如 `v1.0.0`）。
 2. 打开 GitHub 仓库页面的 **Actions** 标签页，选择 **编译 Windows 远程桌面工具 EXE**（支持随时点击 **Run workflow** 手动触发）。
-3. 等待构建完成后，工作流会自动根据仓库现有最高 `vX.Y.Z` 标签递增修订号（如 `v1.0.0` -> `v1.0.1`），将新版本号写入程序“关于”信息中，并自动在 [GitHub Releases](https://github.com/jdymss/windows-RDP/releases) 发布对应新版本的 `Windows远程桌面工具.exe`（也可在 Actions 页面 **Artifacts** 下载）。
+3. 等待构建完成后，工作流会自动根据仓库现有最高 `vX.Y.Z` 标签递增修订号（如 `v1.0.0` -> `v1.0.1`），将新版本号写入程序“关于”信息中，并自动在 [GitHub Releases](https://github.com/jdymss/windows-RDP/releases) 发布对应新版本的 `NovaRDP.exe`（也可在 Actions 页面 **Artifacts** 下载）。
 
 ### 方式三：本地 Windows 编译为独立单文件 `.exe`
 
 在 Windows 电脑上双击运行 `build_exe.bat`（会自动检测并安装 PyInstaller），编译完成后生成：
 
 ```text
-dist\Windows远程桌面工具.exe
+dist\NovaRDP.exe
 ```
 
 该 `.exe` 自带管理员权限请求清单（`--uac-admin`），可直接拷贝到任意未安装 Python 的 Windows 10 / 11 / Server 机器上双击运行。
