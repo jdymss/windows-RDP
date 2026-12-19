@@ -1,5 +1,6 @@
 # NovaRDP 远程桌面管理台
-
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-green.svg)
 > 开源协议：本项目基于 [MIT License](LICENSE) 开源 | 预编译程序下载：[GitHub Releases](https://github.com/jdymss/windows-RDP/releases)
 
 **NovaRDP** 是一款轻量、零第三方依赖的 Windows 远程桌面（RDP）一站式管理工具（简体中文 Tkinter 图形界面），集成了状态检测、必要远程服务启动、组策略覆盖识别、端口修改、兼容加密、强制关防火墙、网域用户授权、RDP 协议握手自检、本机画面测试以及 **`stascorp/rdpwrap`** 多用户并发支持。
