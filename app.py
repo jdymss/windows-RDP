@@ -52,6 +52,7 @@ class RdpToolApp:
         self._apply_window_icon()
 
         self._busy = False
+        self._log_visible = False
         self._current_status: Optional[rdp.RdpStatus] = None
 
         self._setup_styles()
@@ -112,17 +113,21 @@ class RdpToolApp:
             btn_box, text="刷新检测", command=self.refresh_status
         )
         self.refresh_btn.pack(side=tk.LEFT, padx=(0, 6))
+        self.toggle_log_btn = ttk.Button(
+            btn_box, text="查看日志", command=self._toggle_log_panel
+        )
+        self.toggle_log_btn.pack(side=tk.LEFT, padx=(0, 6))
         self.about_btn = ttk.Button(
             btn_box, text="关于", command=self._on_about
         )
         self.about_btn.pack(side=tk.LEFT)
 
-        # 上下可拖拽分栏：上方功能区可滚动，下方日志区始终固定可见
-        paned = ttk.PanedWindow(outer, orient=tk.VERTICAL)
-        paned.pack(fill=tk.BOTH, expand=True)
+        # 主容器：上方功能区可滚动，底部日志区默认隐藏，点击“查看日志”才显示
+        self.content_wrap = ttk.Frame(outer)
+        self.content_wrap.pack(fill=tk.BOTH, expand=True)
 
-        top_wrap = ttk.Frame(paned)
-        paned.add(top_wrap, weight=3)
+        top_wrap = ttk.Frame(self.content_wrap)
+        top_wrap.pack(fill=tk.BOTH, expand=True)
 
         self.scroll_canvas = tk.Canvas(top_wrap, highlightthickness=0, borderwidth=0)
         top_scrollbar = ttk.Scrollbar(top_wrap, orient=tk.VERTICAL, command=self.scroll_canvas.yview)
@@ -355,18 +360,28 @@ class RdpToolApp:
             wraplength=710,
         ).pack(anchor=tk.W, pady=(6, 0))
 
-        # 4. 操作日志区（放入分栏下半部分，小屏也始终可见）
-        log_frame = ttk.LabelFrame(paned, text=" 检测与操作日志 ", padding=8)
-        paned.add(log_frame, weight=1)
+        # 4. 操作日志区（默认隐藏，点击顶部“查看日志”按钮才显示）
+        self.log_frame = ttk.LabelFrame(self.content_wrap, text=" 检测与操作日志 ", padding=8)
 
         self.log_text = scrolledtext.ScrolledText(
-            log_frame,
-            height=7,
+            self.log_frame,
+            height=8,
             state=tk.DISABLED,
             wrap=tk.WORD,
             font=("Consolas", 9),
         )
         self.log_text.pack(fill=tk.BOTH, expand=True)
+
+    def _toggle_log_panel(self) -> None:
+        if self._log_visible:
+            self.log_frame.pack_forget()
+            self._log_visible = False
+            self.toggle_log_btn.configure(text="查看日志")
+        else:
+            self.log_frame.pack(fill=tk.BOTH, expand=False, pady=(8, 0))
+            self._log_visible = True
+            self.toggle_log_btn.configure(text="隐藏日志")
+            self.log_text.see(tk.END)
 
     def _on_mousewheel(self, event: tk.Event) -> None:
         """在鼠标位于上半部分功能区时支持滚轮上下滚动。"""
