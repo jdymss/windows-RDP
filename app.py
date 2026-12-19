@@ -42,8 +42,13 @@ class RdpToolApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title(f"{version.APP_NAME} {version.APP_VERSION}")
-        self.root.geometry("800x880")
-        self.root.minsize(740, 780)
+        # 适配小分辨率屏幕与高 DPI 缩放
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        init_w = min(820, max(680, screen_w - 80))
+        init_h = min(760, max(540, screen_h - 100))
+        self.root.geometry(f"{init_w}x{init_h}")
+        self.root.minsize(640, 480)
         self._apply_window_icon()
 
         self._busy = False
@@ -81,12 +86,12 @@ class RdpToolApp:
         style.configure("Primary.TButton", font=("Microsoft YaHei UI", 10, "bold"))
 
     def _build_ui(self) -> None:
-        main = ttk.Frame(self.root, padding=14)
-        main.pack(fill=tk.BOTH, expand=True)
+        outer = ttk.Frame(self.root, padding=(12, 10, 12, 10))
+        outer.pack(fill=tk.BOTH, expand=True)
 
-        # 顶部标题与提权按钮
-        header = ttk.Frame(main)
-        header.pack(fill=tk.X, pady=(0, 10))
+        # 顶部标题与提权/刷新/关于按钮（始终固定在顶部）
+        header = ttk.Frame(outer)
+        header.pack(fill=tk.X, pady=(0, 8))
 
         title_box = ttk.Frame(header)
         title_box.pack(side=tk.LEFT, fill=tk.X, expand=True)
@@ -111,6 +116,33 @@ class RdpToolApp:
             btn_box, text="关于", command=self._on_about
         )
         self.about_btn.pack(side=tk.LEFT)
+
+        # 上下可拖拽分栏：上方功能区可滚动，下方日志区始终固定可见
+        paned = ttk.PanedWindow(outer, orient=tk.VERTICAL)
+        paned.pack(fill=tk.BOTH, expand=True)
+
+        top_wrap = ttk.Frame(paned)
+        paned.add(top_wrap, weight=3)
+
+        self.scroll_canvas = tk.Canvas(top_wrap, highlightthickness=0, borderwidth=0)
+        top_scrollbar = ttk.Scrollbar(top_wrap, orient=tk.VERTICAL, command=self.scroll_canvas.yview)
+        self.scroll_canvas.configure(yscrollcommand=top_scrollbar.set)
+
+        top_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        self.scroll_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        main = ttk.Frame(self.scroll_canvas, padding=(0, 2, 6, 4))
+        self._canvas_win_id = self.scroll_canvas.create_window((0, 0), window=main, anchor=tk.NW)
+
+        main.bind(
+            "<Configure>",
+            lambda _e: self.scroll_canvas.configure(scrollregion=self.scroll_canvas.bbox("all")),
+        )
+        self.scroll_canvas.bind(
+            "<Configure>",
+            lambda e: self.scroll_canvas.itemconfigure(self._canvas_win_id, width=e.width),
+        )
+        self.root.bind_all("<MouseWheel>", self._on_mousewheel)
 
         # 1. 状态总览卡片
         status_frame = ttk.LabelFrame(main, text=" 当前状态检测 ", padding=12)
@@ -323,18 +355,26 @@ class RdpToolApp:
             wraplength=710,
         ).pack(anchor=tk.W, pady=(6, 0))
 
-        # 4. 操作日志区
-        log_frame = ttk.LabelFrame(main, text=" 检测与操作日志 ", padding=10)
-        log_frame.pack(fill=tk.BOTH, expand=True)
+        # 4. 操作日志区（放入分栏下半部分，小屏也始终可见）
+        log_frame = ttk.LabelFrame(paned, text=" 检测与操作日志 ", padding=8)
+        paned.add(log_frame, weight=1)
 
         self.log_text = scrolledtext.ScrolledText(
             log_frame,
-            height=10,
+            height=7,
             state=tk.DISABLED,
             wrap=tk.WORD,
             font=("Consolas", 9),
         )
         self.log_text.pack(fill=tk.BOTH, expand=True)
+
+    def _on_mousewheel(self, event: tk.Event) -> None:
+        """在鼠标位于上半部分功能区时支持滚轮上下滚动。"""
+        widget = event.widget
+        if widget in (self.log_text, self.member_listbox):
+            return
+        if hasattr(self, "scroll_canvas") and event.delta:
+            self.scroll_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
     @staticmethod
     def _add_status_row(parent: ttk.Frame, row: int, col: int, key_text: str) -> ttk.Label:
