@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # 自动检查并更新 GitHub Actions 工作流依赖版本
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci(deps)"
