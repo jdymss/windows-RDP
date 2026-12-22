@@ -242,7 +242,14 @@ class RdpToolApp:
             text="强制关闭防火墙",
             command=self._on_force_disable_firewall,
         )
-        self.btn_force_fw_off.pack(side=tk.LEFT)
+        self.btn_force_fw_off.pack(side=tk.LEFT, padx=(0, 8))
+
+        self.btn_gpupdate = ttk.Button(
+            ctrl_row2,
+            text="强制刷新策略",
+            command=self._on_force_refresh_policy,
+        )
+        self.btn_gpupdate.pack(side=tk.LEFT)
 
         ctrl_row3 = ttk.Frame(ctrl_frame)
         ctrl_row3.pack(fill=tk.X, pady=(6, 0))
@@ -501,6 +508,7 @@ class RdpToolApp:
             self.btn_allow_any_enc,
             self.btn_safe_enc,
             self.btn_force_fw_off,
+            self.btn_gpupdate,
             self.btn_wrap_install,
             self.btn_wrap_update_ini,
             self.btn_wrap_toggle_multi,
@@ -766,6 +774,13 @@ class RdpToolApp:
             return
         self.append_log("正在强制关闭 Windows 防火墙...")
         self._run_async(rdp.disable_all_firewalls, self._handle_action_result)
+
+    def _on_force_refresh_policy(self) -> None:
+        if not rdp.is_windows():
+            messagebox.showwarning("环境提示", "当前为非 Windows 系统，无法执行 gpupdate 刷新策略。")
+            return
+        self.append_log("正在执行 gpupdate /force 强制刷新组策略...")
+        self._run_async(rdp.force_refresh_group_policy, self._handle_action_result)
 
     def _on_wrap_install(self) -> None:
         if not self._check_admin_before_write():

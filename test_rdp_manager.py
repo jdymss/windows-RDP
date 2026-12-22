@@ -386,6 +386,20 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
         self.assertIn("强制关闭", res.message)
 
     @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager._run_cmd")
+    def test_force_refresh_group_policy(self, mock_cmd, _mock_win) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout="Updating policy...\nComputer Policy update has completed successfully.",
+            stderr="",
+        )
+        res = rdp.force_refresh_group_policy()
+        self.assertTrue(res.success)
+        self.assertIn("gpupdate /force", res.message)
+        mock_cmd.assert_called_once_with(["gpupdate", "/force"], timeout=35, input_text="N\nN\n")
+
+    @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)
     @patch("rdpwrap_manager._write_reg_expand_str")
     @patch("rdp_manager.restart_termservice", return_value=rdp.ActionResult(True, "OK", "Restarted"))
@@ -451,6 +465,20 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
         res = rdp.disable_all_firewalls()
         self.assertTrue(res.success)
         self.assertIn("强制关闭", res.message)
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager._run_cmd")
+    def test_force_refresh_group_policy(self, mock_cmd, _mock_win) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout="Updating policy...\nComputer Policy update has completed successfully.",
+            stderr="",
+        )
+        res = rdp.force_refresh_group_policy()
+        self.assertTrue(res.success)
+        self.assertIn("gpupdate /force", res.message)
+        mock_cmd.assert_called_once_with(["gpupdate", "/force"], timeout=35, input_text="N\nN\n")
 
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)

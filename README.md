@@ -24,6 +24,7 @@
   - **开启远程桌面（强制关防火墙）**：写入注册表允许连接（含组策略同步）、按依赖顺序拉起全部 5 项必要服务，并默认强制关闭 Windows 全部防火墙（可取消勾选改为仅放行规则）
   - **启动必要远程服务**：独立一键解除禁用并按依赖顺序启动 `CryptSvc`、`KeyIso`、`TermService`、`SessionEnv`、`UmRdpService`
   - **强制关闭防火墙**：一键关闭域、专用、公用全部配置文件防火墙
+  - **强制刷新策略**：一键执行 `gpupdate /force` 强制刷新本地与域组策略并重新检测状态
   - **允许任何加密方式连接（兼容模式）**：一键设置 `UserAuthentication=0`、`SecurityLayer=0`、`MinEncryptionLevel=0`，兼容旧版及各类第三方 RDP 客户端（支持一键恢复安全推荐模式）
   - 关闭远程桌面、切换 NLA、重启 RDP 服务
 - **RDP Wrapper 多用户并发与家庭版支持（融合 `stascorp/rdpwrap`）**：

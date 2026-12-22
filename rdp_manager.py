@@ -139,7 +139,11 @@ def validate_port(port_text: str) -> tuple[bool, Optional[int], str]:
     return True, port, warning
 
 
-def _run_cmd(args: list[str], timeout: int = 15) -> subprocess.CompletedProcess[str]:
+def _run_cmd(
+    args: list[str],
+    timeout: int = 15,
+    input_text: Optional[str] = None,
+) -> subprocess.CompletedProcess[str]:
     """执行系统命令，隐藏 Windows 控制台黑框并统一编码处理。"""
     creationflags = 0
     if is_windows():
@@ -147,6 +151,7 @@ def _run_cmd(args: list[str], timeout: int = 15) -> subprocess.CompletedProcess[
 
     return subprocess.run(
         args,
+        input=input_text,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -539,6 +544,39 @@ def disable_all_firewalls() -> ActionResult:
     if res_netsh.returncode == 0 or res_ps.returncode == 0:
         return ActionResult(True, "已执行强制关闭 Windows 防火墙命令。", "\n".join(logs))
     return ActionResult(False, "强制关闭 Windows 防火墙失败，请检查权限或组策略限制。", "\n".join(logs))
+
+
+def force_refresh_group_policy() -> ActionResult:
+    """
+    强制刷新 Windows 本地与域组策略（gpupdate /force）。
+    传入 N 避免策略要求注销或重启时阻塞命令行。
+    """
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法执行 gpupdate 刷新策略。")
+
+    try:
+        res = _run_cmd(["gpupdate", "/force"], timeout=35, input_text="N\nN\n")
+    except subprocess.TimeoutExpired:
+        return ActionResult(False, "执行 gpupdate /force 超时，请检查网络连接或域控可达性。")
+    except Exception as exc:
+        return ActionResult(False, f"执行 gpupdate /force 异常：{exc}")
+
+    output = "\n".join(
+        line.strip()
+        for line in ((res.stdout or "") + "\n" + (res.stderr or "")).splitlines()
+        if line.strip()
+    )
+    if res.returncode == 0:
+        return ActionResult(
+            True,
+            "已强制刷新 Windows 组策略（gpupdate /force）。",
+            output,
+        )
+    return ActionResult(
+        False,
+        f"强制刷新组策略返回非零状态码（{res.returncode}）。",
+        output,
+    )
 
 
 def ensure_firewall_rule(port: int) -> ActionResult:
