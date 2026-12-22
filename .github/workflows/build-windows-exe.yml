@@ -51,7 +51,7 @@ jobs:
           Set-Content -Path $verFile -Value $updated -Encoding utf8 -NoNewline
 
       - name: 配置 Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
