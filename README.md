@@ -7,7 +7,7 @@
 
 ## 界面预览
 
-![NovaRDP 界面预览](assets/novardp-preview.png)
+![NovaRDP 界面预览](assets/novardp-ui.png)
 
 ## 功能特性
 
@@ -50,7 +50,7 @@
 - `rdp_manager.py`：核心检测、注册表读写、必要服务、防火墙与握手测试模块（仅依赖 Python 标准库）
 - `version.py`：软件版本与开源元数据
 - `assets/app.ico`：多尺寸程序与窗口图标
-- `assets/novardp-preview.png`：软件界面预览图
+- `assets/novardp-ui.png`：软件界面预览图
 - `.github/dependabot.yml`：GitHub Actions 依赖自动安全更新配置
 - `test_rdp_manager.py`：核心逻辑单元测试
 - `启动工具.bat`：Windows 下双击直接运行工具
