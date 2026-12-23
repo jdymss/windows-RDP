@@ -14,7 +14,6 @@ from tkinter import messagebox, scrolledtext, ttk
 from typing import Callable, Optional
 
 import rdp_manager as rdp
-import rdpwrap_manager as rdpwrap
 import version
 
 
@@ -55,7 +54,6 @@ class RdpToolApp:
         self._busy = False
         self._log_visible = False
         self._current_status: Optional[rdp.RdpStatus] = None
-        self._current_wrap_status: Optional[rdpwrap.RdpWrapStatus] = None
 
         self._setup_styles()
         self._build_ui()
@@ -166,9 +164,10 @@ class RdpToolApp:
         self.lbl_fw = self._add_status_row(status_frame, 2, 2, "防火墙放行：")
         self.lbl_enc = self._add_status_row(status_frame, 3, 0, "加密与安全层：")
         self.lbl_domain = self._add_status_row(status_frame, 3, 2, "所属域/工作组：")
+        self.lbl_multi = self._add_status_row(status_frame, 4, 0, "并发会话模式：")
 
         addr_row = ttk.Frame(status_frame)
-        addr_row.grid(row=4, column=0, columnspan=4, sticky=tk.EW, pady=(8, 0))
+        addr_row.grid(row=5, column=0, columnspan=4, sticky=tk.EW, pady=(8, 0))
         ttk.Label(addr_row, text="本机连接地址：", style="StatusKey.TLabel").pack(side=tk.LEFT)
         self.conn_addr_var = tk.StringVar(value="检测中...")
         self.conn_entry = ttk.Entry(addr_row, textvariable=self.conn_addr_var, state="readonly")
@@ -260,7 +259,14 @@ class RdpToolApp:
             text="恢复推荐安全加密（NLA + 协商）",
             command=lambda: self._on_set_encryption(False),
         )
-        self.btn_safe_enc.pack(side=tk.LEFT)
+        self.btn_safe_enc.pack(side=tk.LEFT, padx=(0, 8))
+
+        self.btn_toggle_multi = ttk.Button(
+            ctrl_row3,
+            text="切换多用户并发",
+            command=self._on_toggle_multi_session,
+        )
+        self.btn_toggle_multi.pack(side=tk.LEFT)
 
         ctrl_row4 = ttk.Frame(ctrl_frame)
         ctrl_row4.pack(fill=tk.X, pady=(6, 0))
@@ -270,75 +276,6 @@ class RdpToolApp:
             text="开启远程桌面时强制关闭 Windows 全部防火墙（域/专用/公用）",
             variable=self.var_force_disable_fw,
         ).pack(side=tk.LEFT)
-
-        # 2.2 RDP Wrapper 多用户并发与家庭版支持（融合 stascorp/rdpwrap）
-        wrap_frame = ttk.LabelFrame(
-            main, text=" RDP Wrapper 多用户并发与家庭版支持（stascorp/rdpwrap） ", padding=12
-        )
-        wrap_frame.pack(fill=tk.X, pady=(0, 10))
-
-        wrap_info_row = ttk.Frame(wrap_frame)
-        wrap_info_row.pack(fill=tk.X, pady=(0, 8))
-        for col in (1, 3):
-            wrap_info_row.columnconfigure(col, weight=1)
-
-        self.lbl_wrap_state = self._add_status_row(wrap_info_row, 0, 0, "RDPWrap 状态：")
-        self.lbl_wrap_ver = self._add_status_row(wrap_info_row, 0, 2, "termsrv 版本适配：")
-        self.lbl_wrap_multi = self._add_status_row(wrap_info_row, 1, 0, "并发会话模式：")
-
-        wrap_btn_row = ttk.Frame(wrap_frame)
-        wrap_btn_row.pack(fill=tk.X)
-
-        self.btn_wrap_install = ttk.Button(
-            wrap_btn_row,
-            text="安装 / 修复 RDPWrap",
-            style="Primary.TButton",
-            command=self._on_wrap_install,
-        )
-        self.btn_wrap_install.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.btn_wrap_update_ini = ttk.Button(
-            wrap_btn_row,
-            text="更新最新 rdpwrap.ini",
-            command=self._on_wrap_update_ini,
-        )
-        self.btn_wrap_update_ini.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.btn_wrap_auto_adapt = ttk.Button(
-            wrap_btn_row,
-            text="自动适配 TermService",
-            style="Primary.TButton",
-            command=self._on_wrap_auto_adapt,
-        )
-        self.btn_wrap_auto_adapt.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.btn_wrap_toggle_multi = ttk.Button(
-            wrap_btn_row,
-            text="切换多用户并发",
-            command=self._on_wrap_toggle_multi,
-        )
-        self.btn_wrap_toggle_multi.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.btn_wrap_rdpcheck = ttk.Button(
-            wrap_btn_row,
-            text="RDPCheck 测试",
-            command=self._on_wrap_rdpcheck,
-        )
-        self.btn_wrap_rdpcheck.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.btn_wrap_rdpconf = ttk.Button(
-            wrap_btn_row,
-            text="RDPConf 诊断",
-            command=self._on_wrap_rdpconf,
-        )
-        self.btn_wrap_rdpconf.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.btn_wrap_uninstall = ttk.Button(
-            wrap_btn_row,
-            text="卸载还原",
-            command=self._on_wrap_uninstall,
-        )
-        self.btn_wrap_uninstall.pack(side=tk.LEFT)
 
         # 2.5 网域用户加入远程桌面组
         group_frame = ttk.LabelFrame(main, text=" 远程桌面用户组（Remote Desktop Users）管理 ", padding=12)
@@ -536,13 +473,7 @@ class RdpToolApp:
             self.btn_safe_enc,
             self.btn_force_fw_off,
             self.btn_gpupdate,
-            self.btn_wrap_install,
-            self.btn_wrap_update_ini,
-            self.btn_wrap_auto_adapt,
-            self.btn_wrap_toggle_multi,
-            self.btn_wrap_rdpcheck,
-            self.btn_wrap_rdpconf,
-            self.btn_wrap_uninstall,
+            self.btn_toggle_multi,
             self.btn_add_member,
             self.btn_remove_member,
             self.account_entry,
@@ -573,22 +504,14 @@ class RdpToolApp:
         on_done(result)
 
     def refresh_status(self) -> None:
-        self.append_log("正在检测远程桌面与 RDP Wrapper 状态...")
-        self._run_async(
-            lambda: (rdp.detect_rdp_status(), rdpwrap.detect_rdpwrap_status()),
-            self._apply_status,
-        )
+        self.append_log("正在检测远程桌面状态...")
+        self._run_async(rdp.detect_rdp_status, self._apply_status)
 
-    def _apply_status(self, status_pair: object) -> None:
-        if not isinstance(status_pair, tuple) or len(status_pair) != 2:
-            return
-        status_obj, wrap_obj = status_pair
-        if not isinstance(status_obj, rdp.RdpStatus) or not isinstance(wrap_obj, rdpwrap.RdpWrapStatus):
+    def _apply_status(self, status_obj: object) -> None:
+        if not isinstance(status_obj, rdp.RdpStatus):
             return
         st = status_obj
-        wt = wrap_obj
         self._current_status = st
-        self._current_wrap_status = wt
 
         if not st.is_windows:
             self.lbl_admin.configure(text="非 Windows 环境", style="StatusWarn.TLabel")
@@ -599,9 +522,7 @@ class RdpToolApp:
             self.lbl_fw.configure(text="未知", style="StatusWarn.TLabel")
             self.lbl_enc.configure(text="未知", style="StatusWarn.TLabel")
             self.lbl_domain.configure(text="未知", style="StatusWarn.TLabel")
-            self.lbl_wrap_state.configure(text="不支持检测", style="StatusWarn.TLabel")
-            self.lbl_wrap_ver.configure(text="未知", style="StatusWarn.TLabel")
-            self.lbl_wrap_multi.configure(text="未知", style="StatusWarn.TLabel")
+            self.lbl_multi.configure(text="未知", style="StatusWarn.TLabel")
             self.member_listbox.delete(0, tk.END)
             self.conn_addr_var.set("请在 Windows 环境下运行本工具")
             self.append_log(st.error_message)
@@ -685,40 +606,18 @@ class RdpToolApp:
         else:
             self.lbl_domain.configure(text=f"工作组（{st.domain_name}）", style="StatusWarn.TLabel")
 
+        # 并发会话模式
+        if st.single_session_per_user is False:
+            self.lbl_multi.configure(text="多用户并发（已开启）", style="StatusOk.TLabel")
+        elif st.single_session_per_user is True:
+            self.lbl_multi.configure(text="单会话限制", style="StatusWarn.TLabel")
+        else:
+            self.lbl_multi.configure(text="默认", style="StatusWarn.TLabel")
+
         # 远程桌面组成员
         self.member_listbox.delete(0, tk.END)
         for member in st.rdp_group_members:
             self.member_listbox.insert(tk.END, member)
-
-        # RDP Wrapper 状态
-        if wt.using_rdpwrap and wt.installed:
-            self.lbl_wrap_state.configure(text="已安装并接管 (rdpwrap.dll)", style="StatusOk.TLabel")
-        elif wt.installed:
-            self.lbl_wrap_state.configure(text="已下载但未接管", style="StatusWarn.TLabel")
-        else:
-            self.lbl_wrap_state.configure(text="未安装（原生 termsrv）", style="StatusWarn.TLabel")
-
-        if wt.termsrv_version:
-            if wt.ini_supported is True and not wt.ini_auto_adapted:
-                self.lbl_wrap_ver.configure(text=f"{wt.termsrv_version}（官方已适配）", style="StatusOk.TLabel")
-            elif wt.ini_supported is True and wt.ini_auto_adapted:
-                self.lbl_wrap_ver.configure(
-                    text=f"{wt.termsrv_version}（自动适配·未监听请还原）",
-                    style="StatusWarn.TLabel",
-                )
-            elif wt.ini_supported is False:
-                self.lbl_wrap_ver.configure(text=f"{wt.termsrv_version}（未适配，请更新 ini）", style="StatusErr.TLabel")
-            else:
-                self.lbl_wrap_ver.configure(text=f"{wt.termsrv_version}（未安装 ini）", style="StatusWarn.TLabel")
-        else:
-            self.lbl_wrap_ver.configure(text="读取失败", style="StatusWarn.TLabel")
-
-        if wt.single_session_per_user is False:
-            self.lbl_wrap_multi.configure(text="多用户并发（已开启）", style="StatusOk.TLabel")
-        elif wt.single_session_per_user is True:
-            self.lbl_wrap_multi.configure(text="单会话限制", style="StatusWarn.TLabel")
-        else:
-            self.lbl_wrap_multi.configure(text="默认", style="StatusWarn.TLabel")
 
         # 连接地址
         port_num = st.port or rdp.DEFAULT_RDP_PORT
@@ -819,81 +718,14 @@ class RdpToolApp:
         self.append_log("正在执行 gpupdate /force 强制刷新组策略...")
         self._run_async(rdp.force_refresh_group_policy, self._handle_action_result)
 
-    def _on_wrap_install(self) -> None:
-        if not self._check_admin_before_write():
-            return
-        if not messagebox.askyesno(
-            "确认安装 RDP Wrapper",
-            "将从官方仓库下载 RDPWrap-v1.6.2 并安装至 C:\\Program Files\\RDP Wrapper，\n"
-            "同时更新最新 rdpwrap.ini 并开启多用户并发支持，是否继续？",
-        ):
-            return
-        self.append_log("正在安装并配置 RDP Wrapper...")
-        self._run_async(
-            lambda: rdpwrap.install_rdpwrap(
-                log_cb=lambda m: self.root.after(0, lambda msg=m: self.append_log(msg))
-            ),
-            self._handle_action_result,
-        )
-
-    def _on_wrap_update_ini(self) -> None:
-        if not self._check_admin_before_write():
-            return
-        self.append_log("正在在线更新最新 rdpwrap.ini...")
-        self._run_async(
-            lambda: rdpwrap.update_rdpwrap_ini(
-                log_cb=lambda m: self.root.after(0, lambda msg=m: self.append_log(msg))
-            ),
-            self._handle_action_result,
-        )
-
-    def _on_wrap_auto_adapt(self) -> None:
-        if not self._check_admin_before_write():
-            return
-        self.append_log("正在自动适配当前系统 TermService 版本...")
-        self._run_async(
-            lambda: rdpwrap.auto_adapt_termsrv_version(
-                log_cb=lambda m: self.root.after(0, lambda msg=m: self.append_log(msg))
-            ),
-            self._handle_action_result,
-        )
-
-    def _on_wrap_toggle_multi(self) -> None:
+    def _on_toggle_multi_session(self) -> None:
         if not self._check_admin_before_write():
             return
         allow_multi = True
-        if self._current_wrap_status and self._current_wrap_status.single_session_per_user is False:
+        if self._current_status and self._current_status.single_session_per_user is False:
             allow_multi = False
         self.append_log(f"正在切换会话模式为：{'多用户并发' if allow_multi else '单用户会话'}...")
-        self._run_async(lambda: rdpwrap.set_multi_session_enabled(allow_multi), self._handle_action_result)
-
-    def _on_wrap_rdpcheck(self) -> None:
-        res = rdpwrap.launch_rdpwrap_tool("RDPCheck.exe")
-        self.append_log(res.message)
-        if not res.success:
-            messagebox.showwarning("提示", res.message)
-
-    def _on_wrap_rdpconf(self) -> None:
-        res = rdpwrap.launch_rdpwrap_tool("RDPConf.exe")
-        self.append_log(res.message)
-        if not res.success:
-            messagebox.showwarning("提示", res.message)
-
-    def _on_wrap_uninstall(self) -> None:
-        if not self._check_admin_before_write():
-            return
-        if not messagebox.askyesno(
-            "确认卸载 RDP Wrapper",
-            "确定卸载 RDP Wrapper 并恢复系统原生 termsrv.dll 吗？",
-        ):
-            return
-        self.append_log("正在卸载 RDP Wrapper 并还原原生服务...")
-        self._run_async(
-            lambda: rdpwrap.uninstall_rdpwrap(
-                log_cb=lambda m: self.root.after(0, lambda msg=m: self.append_log(msg))
-            ),
-            self._handle_action_result,
-        )
+        self._run_async(lambda: rdp.set_multi_session_enabled(allow_multi), self._handle_action_result)
 
     def _on_toggle_nla(self) -> None:
         if not self._check_admin_before_write():

@@ -50,6 +50,7 @@ class RdpStatus:
     nla_enabled: Optional[bool]
     security_layer: Optional[int]
     min_encryption_level: Optional[int]
+    single_session_per_user: Optional[bool]
     port: Optional[int]
     port_listening: bool
     service_state: str  # RUNNING / STOPPED / UNKNOWN / ERROR
@@ -545,6 +546,7 @@ def detect_rdp_status() -> RdpStatus:
             nla_enabled=None,
             security_layer=None,
             min_encryption_level=None,
+            single_session_per_user=None,
             port=None,
             port_listening=False,
             service_state="UNKNOWN",
@@ -573,6 +575,8 @@ def detect_rdp_status() -> RdpStatus:
 
     security_layer = _read_reg_dword(RDP_TCP_REG_PATH, "SecurityLayer")
     min_encryption_level = _read_reg_dword(RDP_TCP_REG_PATH, "MinEncryptionLevel")
+    single_val = _read_reg_dword(TS_REG_PATH, "fSingleSessionPerUser")
+    single_session_per_user = None if single_val is None else (single_val != 0)
 
     port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber")
     port_listening = is_port_listening(port) if port is not None else False
@@ -590,6 +594,7 @@ def detect_rdp_status() -> RdpStatus:
         nla_enabled=nla_enabled,
         security_layer=security_layer,
         min_encryption_level=min_encryption_level,
+        single_session_per_user=single_session_per_user,
         port=port,
         port_listening=port_listening,
         service_state=service_state,
@@ -915,6 +920,28 @@ def set_allow_any_encryption(allow_any: bool = True) -> ActionResult:
         return ActionResult(False, f"修改加密与安全层注册表失败：{exc}")
 
 
+def set_multi_session_enabled(allow_multi: bool) -> ActionResult:
+    """
+    设置是否允许同一用户/多用户并发远程会话（fSingleSessionPerUser）。
+    allow_multi=True -> 0（允许并发）；allow_multi=False -> 1（单会话限制）。
+    """
+    if not is_windows():
+        return ActionResult(False, "当前非 Windows 系统，无法修改多会话设置。")
+    if not is_admin():
+        return ActionResult(False, "请先以管理员身份运行本工具。")
+
+    try:
+        _write_reg_dword(TS_REG_PATH, "fSingleSessionPerUser", 0 if allow_multi else 1)
+        desc = (
+            "已开启多用户/同账号并发远程会话（fSingleSessionPerUser = 0）。"
+            if allow_multi
+            else "已恢复单用户单会话限制（fSingleSessionPerUser = 1）。"
+        )
+        return ActionResult(True, desc)
+    except Exception as exc:
+        return ActionResult(False, f"修改 fSingleSessionPerUser 失败：{exc}")
+
+
 def validate_account_name(account: str) -> tuple[bool, str, str]:
     """
     校验网域/本地账号名称格式。
@@ -1162,9 +1189,8 @@ def test_rdp_readiness() -> ActionResult:
         checks.append(f"[失败] {handshake_msg}")
         if st.service_state == "RUNNING":
             checks.append(
-                "[排查建议] TermService 已运行但端口未监听：若已安装 RDP Wrapper，"
-                "可能是 rdpwrap.ini 偏移量与当前 termsrv.dll 不匹配（请点击“RDPConf 诊断”查看 Listener state，"
-                "或点击“卸载还原”恢复原生服务后再测）；也可尝试更换常规高位端口（如 33890）。"
+                "[排查建议] TermService 已运行但端口未监听：请检查端口是否位于系统排除范围"
+                "（excludedportrange）或域组策略限制，也可尝试更换常规高位端口（如 33890）。"
             )
 
     summary = (

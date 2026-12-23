@@ -3,7 +3,7 @@
 ![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-green.svg)
 
 
-**NovaRDP** 是一款轻量、零第三方依赖的 Windows 远程桌面（RDP）一站式管理工具（简体中文 Tkinter 图形界面），集成了状态检测、必要远程服务启动、组策略覆盖识别、端口修改、兼容加密、强制关防火墙、网域用户授权、RDP 协议握手自检、本机画面测试以及 **`stascorp/rdpwrap`** 多用户并发支持。
+**NovaRDP** 是一款轻量、零第三方依赖的 Windows 远程桌面（RDP）一站式管理工具（简体中文 Tkinter 图形界面），集成了状态检测、必要远程服务启动、组策略覆盖识别、端口修改、兼容加密、多用户并发切换、强制关防火墙、网域用户授权、RDP 协议握手自检及本机画面测试。
 
 ## 界面预览
 
@@ -27,13 +27,8 @@
   - **强制关闭防火墙**：一键关闭域、专用、公用全部配置文件防火墙
   - **强制刷新策略**：一键执行 `gpupdate /force` 强制刷新本地与域组策略并重新检测状态
   - **允许任何加密方式连接（兼容模式）**：一键设置 `UserAuthentication=0`、`SecurityLayer=0`、`MinEncryptionLevel=0`，兼容旧版及各类第三方 RDP 客户端（支持一键恢复安全推荐模式）
+  - **多用户并发会话**：一键切换允许同账号/多用户并发远程会话（`fSingleSessionPerUser = 0`）或单会话限制
   - 关闭远程桌面、切换 NLA、重启 RDP 服务
-- **RDP Wrapper 多用户并发与家庭版支持（融合 `stascorp/rdpwrap`）**：
-  - 实时检测 `ServiceDll` 接管状态、`termsrv.dll` 精确版本号与 `rdpwrap.ini` 适配情况
-  - 一键下载安装官方 `RDPWrap-v1.6.2`（支持识别同目录离线包 `RDPWrap-v1.6.2.zip`）并自动拉取社区最新 `rdpwrap.ini`（内网离线自动回退程序内置最新版）
-  - **自动适配 TermService 版本**：若系统更新后 `rdpwrap.ini` 暂未收录当前 `termsrv.dll` 版本，可自动基于同分支最接近版本生成适配配置并重启生效
-  - 一键切换多用户 / 同账号并发远程会话（`fSingleSessionPerUser = 0`）
-  - 一键卸载并还原系统原生 `termsrv.dll`，支持联动 `RDPCheck.exe` 进行本地测试
 - **远程桌面用户组管理**：
   - 支持将网域用户或组（如 `CORP\zhangsan`、`zhangsan@corp.com`、`CORP\Domain Users`）及本机用户加入 `Remote Desktop Users`（通过 SID `S-1-5-32-555` 兼容中英文系统）
   - 支持查看当前组成员并移除选中成员
@@ -53,10 +48,8 @@
 
 - `app.py`：Tkinter 图形界面入口
 - `rdp_manager.py`：核心检测、注册表读写、必要服务、防火墙与握手测试模块（仅依赖 Python 标准库）
-- `rdpwrap_manager.py`：RDP Wrapper（`stascorp/rdpwrap`）集成管理模块
 - `version.py`：软件版本与开源元数据
 - `assets/app.ico`：多尺寸程序与窗口图标
-- `assets/rdpwrap.ini`：内置最新社区版 RDP Wrapper 适配配置（用于内网离线更新）
 - `assets/novardp-preview.png`：软件界面预览图
 - `.github/dependabot.yml`：GitHub Actions 依赖自动安全更新配置
 - `test_rdp_manager.py`：核心逻辑单元测试
