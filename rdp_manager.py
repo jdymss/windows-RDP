@@ -314,6 +314,22 @@ def is_port_listening(port: int, host: str = "127.0.0.1", timeout: float = 0.4) 
     return False
 
 
+def is_port_excluded_by_windows(port: int) -> bool:
+    """检测端口是否被 Windows 动态端口排除范围（excludedportrange）占用。"""
+    if not is_windows():
+        return False
+    try:
+        res = _run_cmd(["netsh", "int", "ipv4", "show", "excludedportrange", "protocol=tcp"], timeout=8)
+        if res.returncode == 0:
+            for m in re.finditer(r"^\s*(\d+)\s+(\d+)\s*$", res.stdout, re.MULTILINE):
+                start_p, end_p = int(m.group(1)), int(m.group(2))
+                if start_p <= port <= end_p:
+                    return True
+    except Exception:
+        pass
+    return False
+
+
 def is_port_in_use(port: int) -> bool:
     """检测目标端口是否已被其他程序占用（尝试绑定 0.0.0.0）。"""
     try:
@@ -770,6 +786,19 @@ def set_rdp_enabled(
 
     details: list[str] = ["已写入注册表允许远程连接（fDenyTSConnections = 0）。"]
 
+    # 确保 WinStation 监听开关与网卡绑定为正常默认值
+    try:
+        win_station = _read_reg_dword(RDP_TCP_REG_PATH, "fEnableWinStation")
+        if win_station is not None and win_station != 1:
+            _write_reg_dword(RDP_TCP_REG_PATH, "fEnableWinStation", 1)
+            details.append("已修复 RDP-Tcp\\fEnableWinStation = 1（允许监听终端会话）。")
+        lan_adapter = _read_reg_dword(RDP_TCP_REG_PATH, "LanAdapter")
+        if lan_adapter is not None and lan_adapter != 0:
+            _write_reg_dword(RDP_TCP_REG_PATH, "LanAdapter", 0)
+            details.append("已修复 RDP-Tcp\\LanAdapter = 0（监听全部网卡）。")
+    except Exception:
+        pass
+
     # 若存在组策略 Policies 覆盖项，同步更新以避免策略强制禁用 RDP
     policy_val = _read_reg_dword(TS_POLICY_REG_PATH, "fDenyTSConnections")
     if policy_val is not None and policy_val != 0:
@@ -821,7 +850,10 @@ def set_rdp_enabled(
         details.append(fw_res.message)
 
     if not listening:
-        details.append(f"提示：端口 {port} 暂未检测到监听，请检查域组策略是否限制远程桌面或点击“刷新检测”确认。")
+        if is_port_excluded_by_windows(port):
+            details.append(f"警告：端口 {port} 位于 Windows 系统排除端口范围（excludedportrange）内，请更换为 33890 等其他端口！")
+        else:
+            details.append(f"提示：端口 {port} 暂未检测到监听，请检查域组策略或尝试更换常规高位端口（如 33890）。")
 
     return ActionResult(True, "远程桌面已开启并就绪。", "\n".join(details))
 
@@ -1191,6 +1223,11 @@ def change_rdp_port(
         return ActionResult(False, "请先以管理员身份运行本工具。")
 
     current_port = _read_reg_dword(RDP_TCP_REG_PATH, "PortNumber")
+    if is_port_excluded_by_windows(valid_port):
+        return ActionResult(
+            False,
+            f"端口 {valid_port} 位于 Windows 系统保留排除端口范围（excludedportrange）内，无法绑定监听，请更换其他端口（如 33890）。",
+        )
     if current_port != valid_port and is_port_in_use(valid_port):
         return ActionResult(
             False,

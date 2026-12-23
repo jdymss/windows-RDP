@@ -513,9 +513,19 @@ def install_rdpwrap(
 
     _log("正在执行 RDPWInst.exe -i -o 安装服务...")
     res_inst = rdp._run_cmd([inst_exe, "-i", "-o"], timeout=45)
+    inst_out = (res_inst.stderr or res_inst.stdout or "").strip()
     if res_inst.returncode != 0:
-        err = res_inst.stderr.strip() or res_inst.stdout.strip()
-        return rdp.ActionResult(False, f"RDPWInst.exe 安装失败：{err}")
+        if "already installed" in inst_out.lower():
+            _log("检测到 RDP Wrapper 已安装，正在先卸载清理后重新安装修复...")
+            rdp._run_cmd([inst_exe, "-u"], timeout=30)
+            time.sleep(0.6)
+            res_reinst = rdp._run_cmd([inst_exe, "-i", "-o"], timeout=45)
+            if res_reinst.returncode != 0:
+                re_out = (res_reinst.stderr or res_reinst.stdout or "").strip()
+                if "already installed" not in re_out.lower():
+                    return rdp.ActionResult(False, f"RDPWInst.exe 修复重装失败：{re_out}")
+        else:
+            return rdp.ActionResult(False, f"RDPWInst.exe 安装失败：{inst_out}")
 
     # 开启多会话并发
     set_multi_session_enabled(True)

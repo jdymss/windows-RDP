@@ -111,6 +111,7 @@ class TestRdpOperationsMocked(unittest.TestCase):
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)
     @patch("rdp_manager._read_reg_dword", return_value=3389)
+    @patch("rdp_manager.is_port_excluded_by_windows", return_value=False)
     @patch("rdp_manager.is_port_in_use", return_value=False)
     @patch("rdp_manager._write_reg_dword")
     @patch("rdp_manager._run_cmd")
@@ -127,6 +128,7 @@ class TestRdpOperationsMocked(unittest.TestCase):
         mock_cmd,
         mock_write,
         _mock_in_use,
+        _mock_excl,
         _mock_read,
         _mock_admin,
         _mock_win,
@@ -140,10 +142,12 @@ class TestRdpOperationsMocked(unittest.TestCase):
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)
     @patch("rdp_manager._read_reg_dword", return_value=3389)
+    @patch("rdp_manager.is_port_excluded_by_windows", return_value=False)
     @patch("rdp_manager.is_port_in_use", return_value=True)
     def test_change_rdp_port_in_use(
         self,
         _mock_in_use,
+        _mock_excl,
         _mock_read,
         _mock_admin,
         _mock_win,
@@ -162,7 +166,7 @@ class TestRdpOperationsMocked(unittest.TestCase):
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)
     @patch("rdp_manager._write_reg_dword")
-    @patch("rdp_manager._read_reg_dword", side_effect=[None, 6535])
+    @patch("rdp_manager._read_reg_dword", side_effect=[None, 1, 0, 6535])
     @patch("rdp_manager._run_cmd")
     @patch("rdp_manager.ensure_rdp_services_running", return_value=(True, ["TermService OK", "SessionEnv OK", "UmRdpService OK"]))
     @patch("rdp_manager.is_port_listening", side_effect=[False, True])
@@ -190,7 +194,7 @@ class TestRdpOperationsMocked(unittest.TestCase):
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)
     @patch("rdp_manager._write_reg_dword")
-    @patch("rdp_manager._read_reg_dword", side_effect=[None, 33890])
+    @patch("rdp_manager._read_reg_dword", side_effect=[None, 1, 0, 33890])
     @patch("rdp_manager.ensure_rdp_services_running", return_value=(True, ["All OK"]))
     @patch("rdp_manager.is_port_listening", return_value=True)
     @patch("rdp_manager.ensure_firewall_rule", return_value=rdp.ActionResult(True, "防火墙已放行端口 33890"))
@@ -503,6 +507,34 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
             self.assertFalse(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.3636"))
 
     @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdpwrap_manager.rdp._run_cmd")
+    @patch("rdpwrap_manager.set_multi_session_enabled", return_value=rdp.ActionResult(True, "OK"))
+    @patch("rdpwrap_manager.update_rdpwrap_ini", return_value=rdp.ActionResult(True, "INI OK"))
+    @patch("rdpwrap_manager.time.sleep", return_value=None)
+    def test_install_rdpwrap_already_installed_repairs(
+        self,
+        _mock_sleep,
+        _mock_ini,
+        _mock_multi,
+        mock_cmd,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        mock_cmd.side_effect = [
+            subprocess.CompletedProcess(args=[], returncode=1, stdout="[*] RDP Wrapper Library is already installed.", stderr=""),
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="Uninstalled", stderr=""),
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="Installed", stderr=""),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for fname in ("RDPWInst.exe", "rdpwrap.dll"):
+                with open(os.path.join(tmpdir, fname), "wb") as f:
+                    f.write(b"MZ")
+            res = rdpwrap.install_rdpwrap(install_dir=tmpdir)
+            self.assertTrue(res.success, res.message)
+            self.assertEqual(mock_cmd.call_count, 3)
+
+    @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager._run_cmd")
     def test_is_firewall_enabled_netsh_fallback(self, mock_cmd, _mock_win) -> None:
         mock_cmd.side_effect = [
@@ -647,6 +679,34 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
             self.assertTrue(rdpwrap.check_ini_supports_version(ini_path, "10.0.19041.9999"))
             self.assertTrue(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.9999"))
             self.assertFalse(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.3636"))
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdpwrap_manager.rdp._run_cmd")
+    @patch("rdpwrap_manager.set_multi_session_enabled", return_value=rdp.ActionResult(True, "OK"))
+    @patch("rdpwrap_manager.update_rdpwrap_ini", return_value=rdp.ActionResult(True, "INI OK"))
+    @patch("rdpwrap_manager.time.sleep", return_value=None)
+    def test_install_rdpwrap_already_installed_repairs(
+        self,
+        _mock_sleep,
+        _mock_ini,
+        _mock_multi,
+        mock_cmd,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        mock_cmd.side_effect = [
+            subprocess.CompletedProcess(args=[], returncode=1, stdout="[*] RDP Wrapper Library is already installed.", stderr=""),
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="Uninstalled", stderr=""),
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="Installed", stderr=""),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for fname in ("RDPWInst.exe", "rdpwrap.dll"):
+                with open(os.path.join(tmpdir, fname), "wb") as f:
+                    f.write(b"MZ")
+            res = rdpwrap.install_rdpwrap(install_dir=tmpdir)
+            self.assertTrue(res.success, res.message)
+            self.assertEqual(mock_cmd.call_count, 3)
 
 
 if __name__ == "__main__":
