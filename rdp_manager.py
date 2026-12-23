@@ -182,12 +182,23 @@ def _decode_cmd_bytes(raw: bytes) -> str:
         except UnicodeDecodeError:
             pass
 
+    cjk_system_pages = [
+        cp for cp in _get_windows_codepages()
+        if cp.lower() in ("cp936", "cp950", "cp932", "cp949", "cp54936", "gbk", "gb18030", "big5")
+    ]
+    other_system_pages = [
+        cp for cp in _get_windows_codepages()
+        if cp not in cjk_system_pages
+    ]
+
     candidates: list[str] = ["utf-8"]
-    candidates.extend(_get_windows_codepages())
+    candidates.extend(cjk_system_pages)
+    candidates.extend(["gb18030", "big5", "cp932", "cp949"])
+    candidates.extend(other_system_pages)
     pref = locale.getpreferredencoding(False)
     if pref:
         candidates.append(pref)
-    candidates.extend(["gb18030", "big5", "cp932", "cp949", "cp1252"])
+    candidates.append("cp1252")
 
     seen: set[str] = set()
     for enc in candidates:
