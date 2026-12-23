@@ -1128,6 +1128,12 @@ def test_rdp_readiness() -> ActionResult:
     else:
         all_ok = False
         checks.append(f"[失败] {handshake_msg}")
+        if st.service_state == "RUNNING":
+            checks.append(
+                "[排查建议] TermService 已运行但端口未监听：若已安装 RDP Wrapper，"
+                "可能是 rdpwrap.ini 偏移量与当前 termsrv.dll 不匹配（请点击“RDPConf 诊断”查看 Listener state，"
+                "或点击“卸载还原”恢复原生服务后再测）；也可尝试更换常规高位端口（如 33890）。"
+            )
 
     summary = (
         f"远程桌面自检通过！端口 {target_port} 已就绪，可接收远程连接。"

@@ -61,6 +61,7 @@ class RdpWrapStatus:
     termsrv_version: str
     ini_exists: bool
     ini_supported: Optional[bool]
+    ini_auto_adapted: bool
     single_session_per_user: Optional[bool]
     has_rdpcheck: bool
     has_rdpconf: bool
@@ -147,6 +148,23 @@ def check_ini_supports_version(ini_path: str, termsrv_version: str) -> Optional[
         return bool(pattern.search(content))
     except OSError:
         return None
+
+
+def is_version_auto_adapted(ini_path: str, termsrv_version: str) -> bool:
+    """判断 rdpwrap.ini 中的版本段是否由自动适配生成（而非社区官方精确收录）。"""
+    if not termsrv_version or not os.path.exists(ini_path):
+        return False
+    try:
+        with open(ini_path, "r", encoding="utf-8", errors="ignore") as f:
+            content = f.read()
+        marker = f"; Auto-adapted by NovaRDP"
+        pattern = re.compile(
+            rf"{re.escape(marker)}[^\n]*\n\[{re.escape(termsrv_version)}\]\s*$",
+            re.MULTILINE,
+        )
+        return bool(pattern.search(content))
+    except OSError:
+        return False
 
 
 def _parse_version_tuple(ver: str) -> Optional[tuple[int, int, int, int]]:
@@ -289,6 +307,7 @@ def detect_rdpwrap_status(install_dir: str = RDPWRAP_INSTALL_DIR) -> RdpWrapStat
             termsrv_version="",
             ini_exists=False,
             ini_supported=None,
+            ini_auto_adapted=False,
             single_session_per_user=None,
             has_rdpcheck=False,
             has_rdpconf=False,
@@ -310,6 +329,7 @@ def detect_rdpwrap_status(install_dir: str = RDPWRAP_INSTALL_DIR) -> RdpWrapStat
     termsrv_version = get_file_version_windows(termsrv_path)
     ini_exists = os.path.exists(ini_path)
     ini_supported = check_ini_supports_version(ini_path, termsrv_version) if ini_exists else None
+    ini_auto_adapted = is_version_auto_adapted(ini_path, termsrv_version) if ini_supported else False
 
     single_val = rdp._read_reg_dword(rdp.TS_REG_PATH, "fSingleSessionPerUser")
     single_session = None if single_val is None else (single_val != 0)
@@ -321,6 +341,7 @@ def detect_rdpwrap_status(install_dir: str = RDPWRAP_INSTALL_DIR) -> RdpWrapStat
         termsrv_version=termsrv_version,
         ini_exists=ini_exists,
         ini_supported=ini_supported,
+        ini_auto_adapted=ini_auto_adapted,
         single_session_per_user=single_session,
         has_rdpcheck=os.path.exists(check_path),
         has_rdpconf=os.path.exists(conf_path),

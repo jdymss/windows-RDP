@@ -475,6 +475,8 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
             res = rdpwrap.auto_adapt_termsrv_version(install_dir=tmpdir, termsrv_version="10.0.19041.9999")
             self.assertTrue(res.success, res.message)
             self.assertTrue(rdpwrap.check_ini_supports_version(ini_path, "10.0.19041.9999"))
+            self.assertTrue(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.9999"))
+            self.assertFalse(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.3636"))
 
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager._run_cmd")
@@ -619,6 +621,8 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
             res = rdpwrap.auto_adapt_termsrv_version(install_dir=tmpdir, termsrv_version="10.0.19041.9999")
             self.assertTrue(res.success, res.message)
             self.assertTrue(rdpwrap.check_ini_supports_version(ini_path, "10.0.19041.9999"))
+            self.assertTrue(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.9999"))
+            self.assertFalse(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.3636"))
 
 
 if __name__ == "__main__":

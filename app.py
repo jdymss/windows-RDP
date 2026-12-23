@@ -315,6 +315,13 @@ class RdpToolApp:
         )
         self.btn_wrap_rdpcheck.pack(side=tk.LEFT, padx=(0, 6))
 
+        self.btn_wrap_rdpconf = ttk.Button(
+            wrap_btn_row,
+            text="RDPConf 诊断",
+            command=self._on_wrap_rdpconf,
+        )
+        self.btn_wrap_rdpconf.pack(side=tk.LEFT, padx=(0, 6))
+
         self.btn_wrap_uninstall = ttk.Button(
             wrap_btn_row,
             text="卸载还原",
@@ -522,6 +529,7 @@ class RdpToolApp:
             self.btn_wrap_auto_adapt,
             self.btn_wrap_toggle_multi,
             self.btn_wrap_rdpcheck,
+            self.btn_wrap_rdpconf,
             self.btn_wrap_uninstall,
             self.btn_add_member,
             self.btn_remove_member,
@@ -679,8 +687,13 @@ class RdpToolApp:
             self.lbl_wrap_state.configure(text="未安装（原生 termsrv）", style="StatusWarn.TLabel")
 
         if wt.termsrv_version:
-            if wt.ini_supported is True:
-                self.lbl_wrap_ver.configure(text=f"{wt.termsrv_version}（已适配）", style="StatusOk.TLabel")
+            if wt.ini_supported is True and not wt.ini_auto_adapted:
+                self.lbl_wrap_ver.configure(text=f"{wt.termsrv_version}（官方已适配）", style="StatusOk.TLabel")
+            elif wt.ini_supported is True and wt.ini_auto_adapted:
+                self.lbl_wrap_ver.configure(
+                    text=f"{wt.termsrv_version}（自动适配·未监听请还原）",
+                    style="StatusWarn.TLabel",
+                )
             elif wt.ini_supported is False:
                 self.lbl_wrap_ver.configure(text=f"{wt.termsrv_version}（未适配，请更新 ini）", style="StatusErr.TLabel")
             else:
@@ -841,6 +854,12 @@ class RdpToolApp:
 
     def _on_wrap_rdpcheck(self) -> None:
         res = rdpwrap.launch_rdpwrap_tool("RDPCheck.exe")
+        self.append_log(res.message)
+        if not res.success:
+            messagebox.showwarning("提示", res.message)
+
+    def _on_wrap_rdpconf(self) -> None:
+        res = rdpwrap.launch_rdpwrap_tool("RDPConf.exe")
         self.append_log(res.message)
         if not res.success:
             messagebox.showwarning("提示", res.message)
