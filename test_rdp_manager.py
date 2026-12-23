@@ -187,6 +187,30 @@ class TestRdpOperationsMocked(unittest.TestCase):
         mock_fw_off.assert_called_once()
         self.assertIn("已重启 TermService", res.details)
 
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdp_manager._write_reg_dword")
+    @patch("rdp_manager._read_reg_dword", side_effect=[None, 33890])
+    @patch("rdp_manager.ensure_rdp_services_running", return_value=(True, ["All OK"]))
+    @patch("rdp_manager.is_port_listening", return_value=True)
+    @patch("rdp_manager.ensure_firewall_rule", return_value=rdp.ActionResult(True, "防火墙已放行端口 33890"))
+    @patch("rdp_manager.disable_all_firewalls")
+    def test_enable_rdp_allow_firewall_without_disabling(
+        self,
+        mock_fw_off,
+        mock_fw_allow,
+        _mock_listen,
+        _mock_ensure,
+        _mock_read,
+        _mock_write,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        res = rdp.set_rdp_enabled(True, ensure_firewall=True, force_disable_firewall=False)
+        self.assertTrue(res.success)
+        mock_fw_off.assert_not_called()
+        mock_fw_allow.assert_called_once_with(33890)
+
 
 class TestEncryptionAndDomainGroup(unittest.TestCase):
     """允许任何加密方式连接与网域用户加入远程组测试。"""

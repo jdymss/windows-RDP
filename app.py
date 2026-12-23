@@ -186,23 +186,30 @@ class RdpToolApp:
             ctrl_row1,
             text="开启远程桌面（强制关防火墙）",
             style="Primary.TButton",
-            command=lambda: self._on_toggle_rdp(True),
+            command=lambda: self._on_toggle_rdp(True, force_fw_off=True),
         )
-        self.btn_enable_rdp.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_enable_rdp.pack(side=tk.LEFT, padx=(0, 6))
+
+        self.btn_enable_rdp_fw_allow = ttk.Button(
+            ctrl_row1,
+            text="开启远程桌面（放行防火墙）",
+            command=lambda: self._on_toggle_rdp(True, force_fw_off=False),
+        )
+        self.btn_enable_rdp_fw_allow.pack(side=tk.LEFT, padx=(0, 6))
 
         self.btn_disable_rdp = ttk.Button(
             ctrl_row1,
             text="关闭远程桌面",
             command=lambda: self._on_toggle_rdp(False),
         )
-        self.btn_disable_rdp.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_disable_rdp.pack(side=tk.LEFT, padx=(0, 6))
 
         self.btn_toggle_nla = ttk.Button(
             ctrl_row1,
             text="切换 NLA 验证",
             command=self._on_toggle_nla,
         )
-        self.btn_toggle_nla.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_toggle_nla.pack(side=tk.LEFT, padx=(0, 6))
 
         self.btn_start_req_svc = ttk.Button(
             ctrl_row1,
@@ -210,7 +217,7 @@ class RdpToolApp:
             style="Primary.TButton",
             command=self._on_start_required_services,
         )
-        self.btn_start_req_svc.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_start_req_svc.pack(side=tk.LEFT, padx=(0, 6))
 
         self.btn_restart_svc = ttk.Button(
             ctrl_row1,
@@ -516,6 +523,7 @@ class RdpToolApp:
             self.refresh_btn,
             self.elevate_btn,
             self.btn_enable_rdp,
+            self.btn_enable_rdp_fw_allow,
             self.btn_disable_rdp,
             self.btn_toggle_nla,
             self.btn_start_req_svc,
@@ -769,19 +777,22 @@ class RdpToolApp:
             messagebox.showerror("操作失败", res.message)
         self.refresh_status()
 
-    def _on_toggle_rdp(self, enabled: bool) -> None:
+    def _on_toggle_rdp(self, enabled: bool, force_fw_off: Optional[bool] = None) -> None:
         if not self._check_admin_before_write():
             return
-        action_name = "开启远程桌面" if enabled else "关闭远程桌面"
         if not enabled and not messagebox.askyesno("确认操作", "确定要关闭远程桌面吗？关闭后将无法通过 RDP 远程连接本机。"):
             return
-        force_fw_off = self.var_force_disable_fw.get()
+        use_force_fw_off = self.var_force_disable_fw.get() if force_fw_off is None else force_fw_off
+        if enabled:
+            action_name = "开启远程桌面（强制关防火墙）" if use_force_fw_off else "开启远程桌面（放行防火墙）"
+        else:
+            action_name = "关闭远程桌面"
         self.append_log(f"正在执行：{action_name}...")
         self._run_async(
             lambda: rdp.set_rdp_enabled(
                 enabled,
                 ensure_firewall=True,
-                force_disable_firewall=force_fw_off,
+                force_disable_firewall=use_force_fw_off,
             ),
             self._handle_action_result,
         )
