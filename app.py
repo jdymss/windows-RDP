@@ -188,61 +188,47 @@ class RdpToolApp:
             style="Primary.TButton",
             command=lambda: self._on_toggle_rdp(True, force_fw_off=True),
         )
-        self.btn_enable_rdp.pack(side=tk.LEFT, padx=(0, 6))
+        self.btn_enable_rdp.pack(side=tk.LEFT, padx=(0, 8))
 
         self.btn_enable_rdp_fw_allow = ttk.Button(
             ctrl_row1,
             text="开启远程桌面（放行防火墙）",
+            style="Primary.TButton",
             command=lambda: self._on_toggle_rdp(True, force_fw_off=False),
         )
-        self.btn_enable_rdp_fw_allow.pack(side=tk.LEFT, padx=(0, 6))
+        self.btn_enable_rdp_fw_allow.pack(side=tk.LEFT, padx=(0, 8))
 
         self.btn_disable_rdp = ttk.Button(
             ctrl_row1,
             text="关闭远程桌面",
             command=lambda: self._on_toggle_rdp(False),
         )
-        self.btn_disable_rdp.pack(side=tk.LEFT, padx=(0, 6))
+        self.btn_disable_rdp.pack(side=tk.LEFT, padx=(0, 8))
 
         self.btn_toggle_nla = ttk.Button(
             ctrl_row1,
             text="切换 NLA 验证",
             command=self._on_toggle_nla,
         )
-        self.btn_toggle_nla.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.btn_start_req_svc = ttk.Button(
-            ctrl_row1,
-            text="启动必要远程服务",
-            style="Primary.TButton",
-            command=self._on_start_required_services,
-        )
-        self.btn_start_req_svc.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.btn_restart_svc = ttk.Button(
-            ctrl_row1,
-            text="重启 RDP 服务",
-            command=self._on_restart_service,
-        )
-        self.btn_restart_svc.pack(side=tk.LEFT)
+        self.btn_toggle_nla.pack(side=tk.LEFT)
 
         ctrl_row2 = ttk.Frame(ctrl_frame)
         ctrl_row2.pack(fill=tk.X, pady=(8, 0))
 
-        self.btn_allow_any_enc = ttk.Button(
+        self.btn_start_req_svc = ttk.Button(
             ctrl_row2,
-            text="允许任何加密方式连接（兼容模式）",
+            text="启动必要远程服务",
             style="Primary.TButton",
-            command=lambda: self._on_set_encryption(True),
+            command=self._on_start_required_services,
         )
-        self.btn_allow_any_enc.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_start_req_svc.pack(side=tk.LEFT, padx=(0, 8))
 
-        self.btn_safe_enc = ttk.Button(
+        self.btn_restart_svc = ttk.Button(
             ctrl_row2,
-            text="恢复推荐安全加密（NLA + 协商）",
-            command=lambda: self._on_set_encryption(False),
+            text="重启 RDP 服务",
+            command=self._on_restart_service,
         )
-        self.btn_safe_enc.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_restart_svc.pack(side=tk.LEFT, padx=(0, 8))
 
         self.btn_force_fw_off = ttk.Button(
             ctrl_row2,
@@ -259,10 +245,28 @@ class RdpToolApp:
         self.btn_gpupdate.pack(side=tk.LEFT)
 
         ctrl_row3 = ttk.Frame(ctrl_frame)
-        ctrl_row3.pack(fill=tk.X, pady=(6, 0))
+        ctrl_row3.pack(fill=tk.X, pady=(8, 0))
+
+        self.btn_allow_any_enc = ttk.Button(
+            ctrl_row3,
+            text="允许任何加密方式连接（兼容模式）",
+            style="Primary.TButton",
+            command=lambda: self._on_set_encryption(True),
+        )
+        self.btn_allow_any_enc.pack(side=tk.LEFT, padx=(0, 8))
+
+        self.btn_safe_enc = ttk.Button(
+            ctrl_row3,
+            text="恢复推荐安全加密（NLA + 协商）",
+            command=lambda: self._on_set_encryption(False),
+        )
+        self.btn_safe_enc.pack(side=tk.LEFT)
+
+        ctrl_row4 = ttk.Frame(ctrl_frame)
+        ctrl_row4.pack(fill=tk.X, pady=(6, 0))
         self.var_force_disable_fw = tk.BooleanVar(value=True)
         ttk.Checkbutton(
-            ctrl_row3,
+            ctrl_row4,
             text="开启远程桌面时强制关闭 Windows 全部防火墙（域/专用/公用）",
             variable=self.var_force_disable_fw,
         ).pack(side=tk.LEFT)
