@@ -441,6 +441,28 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(tmpdir, "rdpwrap.ini")))
 
     @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdpwrap_manager.rdp._run_cmd")
+    @patch("rdpwrap_manager.rdp.restart_termservice", return_value=rdp.ActionResult(True, "OK", "Restarted"))
+    @patch("rdpwrap_manager.time.sleep", return_value=None)
+    def test_auto_adapt_termsrv_version(
+        self,
+        _mock_sleep,
+        _mock_restart,
+        mock_cmd,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_path = os.path.join(tmpdir, "rdpwrap.ini")
+            with open(ini_path, "w", encoding="utf-8") as f:
+                f.write("[Main]\nUpdated=2026-01-01\n[10.0.19041.3636]\nSingleUserPatch.x64=1\nSingleUserOffset.x64=1234\n")
+            res = rdpwrap.auto_adapt_termsrv_version(install_dir=tmpdir, termsrv_version="10.0.19041.9999")
+            self.assertTrue(res.success, res.message)
+            self.assertTrue(rdpwrap.check_ini_supports_version(ini_path, "10.0.19041.9999"))
+
+    @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager._run_cmd")
     def test_is_firewall_enabled_netsh_fallback(self, mock_cmd, _mock_win) -> None:
         mock_cmd.side_effect = [
@@ -547,6 +569,28 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
             res = rdpwrap.update_rdpwrap_ini(install_dir=tmpdir)
             self.assertTrue(res.success, res.message)
             self.assertTrue(os.path.exists(os.path.join(tmpdir, "rdpwrap.ini")))
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdpwrap_manager.rdp._run_cmd")
+    @patch("rdpwrap_manager.rdp.restart_termservice", return_value=rdp.ActionResult(True, "OK", "Restarted"))
+    @patch("rdpwrap_manager.time.sleep", return_value=None)
+    def test_auto_adapt_termsrv_version(
+        self,
+        _mock_sleep,
+        _mock_restart,
+        mock_cmd,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_path = os.path.join(tmpdir, "rdpwrap.ini")
+            with open(ini_path, "w", encoding="utf-8") as f:
+                f.write("[Main]\nUpdated=2026-01-01\n[10.0.19041.3636]\nSingleUserPatch.x64=1\nSingleUserOffset.x64=1234\n")
+            res = rdpwrap.auto_adapt_termsrv_version(install_dir=tmpdir, termsrv_version="10.0.19041.9999")
+            self.assertTrue(res.success, res.message)
+            self.assertTrue(rdpwrap.check_ini_supports_version(ini_path, "10.0.19041.9999"))
 
 
 if __name__ == "__main__":

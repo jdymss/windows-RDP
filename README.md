@@ -29,7 +29,8 @@
   - 关闭远程桌面、切换 NLA、重启 RDP 服务
 - **RDP Wrapper 多用户并发与家庭版支持（融合 `stascorp/rdpwrap`）**：
   - 实时检测 `ServiceDll` 接管状态、`termsrv.dll` 精确版本号与 `rdpwrap.ini` 适配情况
-  - 一键下载安装官方 `RDPWrap-v1.6.2` 并自动拉取社区最新 `rdpwrap.ini`
+  - 一键下载安装官方 `RDPWrap-v1.6.2` 并自动拉取社区最新 `rdpwrap.ini`（内网离线自动回退程序内置最新版）
+  - **自动适配 TermService 版本**：若系统更新后 `rdpwrap.ini` 暂未收录当前 `termsrv.dll` 版本，可自动基于同分支最接近版本生成适配配置并重启生效
   - 一键切换多用户 / 同账号并发远程会话（`fSingleSessionPerUser = 0`）
   - 一键卸载并还原系统原生 `termsrv.dll`，支持联动 `RDPCheck.exe` 进行本地测试
 - **远程桌面用户组管理**：

@@ -149,6 +149,136 @@ def check_ini_supports_version(ini_path: str, termsrv_version: str) -> Optional[
         return None
 
 
+def _parse_version_tuple(ver: str) -> Optional[tuple[int, int, int, int]]:
+    """将四段式版本号解析为整数元组。"""
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)\.(\d+)", ver.strip())
+    if not m:
+        return None
+    return tuple(int(g) for g in m.groups())  # type: ignore[return-value]
+
+
+def find_closest_version_section(content: str, target_version: str) -> Optional[tuple[str, str]]:
+    """
+    在 rdpwrap.ini 内容中查找与目标 termsrv.dll 版本最接近的适配配置段。
+    优先匹配相同 (major, minor, build) 分支，其次匹配相近 build。
+    """
+    target_tuple = _parse_version_tuple(target_version)
+    if target_tuple is None:
+        return None
+
+    sections: dict[str, str] = {}
+    current_ver: Optional[str] = None
+    current_lines: list[str] = []
+
+    for line in content.splitlines():
+        sec_m = re.match(r"^\[(\d+\.\d+\.\d+\.\d+)\]\s*$", line.strip())
+        if sec_m:
+            if current_ver and current_lines:
+                sections[current_ver] = "\n".join(current_lines).strip()
+            current_ver = sec_m.group(1)
+            current_lines = []
+        elif line.strip().startswith("[") and line.strip().endswith("]"):
+            if current_ver and current_lines:
+                sections[current_ver] = "\n".join(current_lines).strip()
+            current_ver = None
+            current_lines = []
+        elif current_ver is not None:
+            current_lines.append(line)
+
+    if current_ver and current_lines:
+        sections[current_ver] = "\n".join(current_lines).strip()
+
+    best_ver: Optional[str] = None
+    best_score: Optional[tuple[int, int, int, int]] = None
+    t_maj, t_min, t_bld, t_rev = target_tuple
+
+    for ver, body in sections.items():
+        vt = _parse_version_tuple(ver)
+        if vt is None or not body or "SingleUser" not in body:
+            continue
+        v_maj, v_min, v_bld, v_rev = vt
+        if (v_maj, v_min) != (t_maj, t_min):
+            continue
+        # 优先同 build（diff_bld == 0），其次 build 差值最小，最后 rev 差值最小
+        score = (0 if v_bld == t_bld else 1, abs(v_bld - t_bld), abs(v_rev - t_rev), -v_rev)
+        if best_score is None or score < best_score:
+            best_score = score
+            best_ver = ver
+
+    if best_ver is None:
+        return None
+    return best_ver, sections[best_ver]
+
+
+def auto_adapt_termsrv_version(
+    install_dir: str = RDPWRAP_INSTALL_DIR,
+    termsrv_version: Optional[str] = None,
+    log_cb: Optional[Callable[[str], None]] = None,
+) -> rdp.ActionResult:
+    """
+    自动适配当前系统的 termsrv.dll 版本：
+    若 rdpwrap.ini 中尚未收录该精确版本，自动基于同分支最接近版本生成适配段并重启生效。
+    """
+    if not rdp.is_windows() and termsrv_version is None:
+        return rdp.ActionResult(False, "当前非 Windows 系统，无法读取本机 termsrv.dll 版本。")
+    if not rdp.is_admin():
+        return rdp.ActionResult(False, "请先以管理员身份运行本工具。")
+
+    def _log(msg: str) -> None:
+        if log_cb:
+            log_cb(msg)
+
+    os.makedirs(install_dir, exist_ok=True)
+    ini_path = os.path.join(install_dir, "rdpwrap.ini")
+
+    if not os.path.exists(ini_path):
+        bundled_ini = _resolve_bundled_file(os.path.join("assets", "rdpwrap.ini"))
+        if os.path.exists(bundled_ini):
+            shutil.copy2(bundled_ini, ini_path)
+            _log("已释放内置基础 rdpwrap.ini。")
+        else:
+            return rdp.ActionResult(False, "未找到 rdpwrap.ini，请先安装或更新 rdpwrap.ini。")
+
+    ver = termsrv_version
+    if not ver:
+        sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+        ver = get_file_version_windows(os.path.join(sys_root, "System32", "termsrv.dll"))
+    if not ver:
+        return rdp.ActionResult(False, "无法读取本机 termsrv.dll 版本号。")
+
+    with open(ini_path, "r", encoding="utf-8", errors="ignore") as f:
+        content = f.read()
+
+    if check_ini_supports_version(ini_path, ver) is True:
+        return rdp.ActionResult(True, f"当前系统版本 {ver} 已在 rdpwrap.ini 中适配，无需重复添加。")
+
+    matched = find_closest_version_section(content, ver)
+    if matched is None:
+        return rdp.ActionResult(False, f"未能找到与 {ver} 相近的基准配置段，请先更新最新版 rdpwrap.ini。")
+
+    base_ver, base_body = matched
+    _log(f"未找到精确版本 [{ver}]，正在基于最接近版本 [{base_ver}] 生成自动适配段...")
+
+    shutil.copy2(ini_path, ini_path + ".bak")
+    rdp._run_cmd(["net", "stop", "TermService", "/y"], timeout=25)
+    time.sleep(0.6)
+
+    new_section = (
+        f"\n; Auto-adapted by NovaRDP from [{base_ver}]\n"
+        f"[{ver}]\n"
+        f"{base_body}\n"
+    )
+    with open(ini_path, "a", encoding="utf-8") as f:
+        f.write(new_section)
+
+    svc_res = rdp.restart_termservice(log_cb=log_cb)
+    return rdp.ActionResult(
+        True,
+        f"已自动适配 TermService 版本 {ver}（参考基准：[{base_ver}]）！",
+        svc_res.details,
+    )
+
+
 def detect_rdpwrap_status(install_dir: str = RDPWRAP_INSTALL_DIR) -> RdpWrapStatus:
     """检测 RDP Wrapper 安装状态、termsrv.dll 版本适配及并发会话配置。"""
     if not rdp.is_windows():
@@ -288,6 +418,19 @@ def update_rdpwrap_ini(
             f"已更新最新 rdpwrap.ini，当前系统版本 {st.termsrv_version} 已适配！",
             f"更新源：{used_url}\n{svc_res.details}",
         )
+    if st.termsrv_version:
+        _log(f"最新 ini 中未直接收录 {st.termsrv_version}，正在尝试自动适配...")
+        adapt_res = auto_adapt_termsrv_version(
+            install_dir=install_dir,
+            termsrv_version=st.termsrv_version,
+            log_cb=log_cb,
+        )
+        if adapt_res.success:
+            return rdp.ActionResult(
+                True,
+                f"已更新 rdpwrap.ini 并自动适配 {st.termsrv_version}！",
+                f"更新源：{used_url}\n{adapt_res.message}\n{adapt_res.details}",
+            )
     return rdp.ActionResult(
         True,
         f"已更新 rdpwrap.ini（来源：{used_url}），但当前 termsrv.dll ({st.termsrv_version}) 暂未在列表中找到匹配段。",

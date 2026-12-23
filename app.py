@@ -293,6 +293,14 @@ class RdpToolApp:
         )
         self.btn_wrap_update_ini.pack(side=tk.LEFT, padx=(0, 6))
 
+        self.btn_wrap_auto_adapt = ttk.Button(
+            wrap_btn_row,
+            text="自动适配 TermService",
+            style="Primary.TButton",
+            command=self._on_wrap_auto_adapt,
+        )
+        self.btn_wrap_auto_adapt.pack(side=tk.LEFT, padx=(0, 6))
+
         self.btn_wrap_toggle_multi = ttk.Button(
             wrap_btn_row,
             text="切换多用户并发",
@@ -511,6 +519,7 @@ class RdpToolApp:
             self.btn_gpupdate,
             self.btn_wrap_install,
             self.btn_wrap_update_ini,
+            self.btn_wrap_auto_adapt,
             self.btn_wrap_toggle_multi,
             self.btn_wrap_rdpcheck,
             self.btn_wrap_uninstall,
@@ -805,6 +814,17 @@ class RdpToolApp:
         self.append_log("正在在线更新最新 rdpwrap.ini...")
         self._run_async(
             lambda: rdpwrap.update_rdpwrap_ini(
+                log_cb=lambda m: self.root.after(0, lambda msg=m: self.append_log(msg))
+            ),
+            self._handle_action_result,
+        )
+
+    def _on_wrap_auto_adapt(self) -> None:
+        if not self._check_admin_before_write():
+            return
+        self.append_log("正在自动适配当前系统 TermService 版本...")
+        self._run_async(
+            lambda: rdpwrap.auto_adapt_termsrv_version(
                 log_cb=lambda m: self.root.after(0, lambda msg=m: self.append_log(msg))
             ),
             self._handle_action_result,
