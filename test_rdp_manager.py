@@ -418,6 +418,20 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
         self.assertIn("计算机策略更新成功完成", rdp._decode_cmd_bytes(gbk_bytes))
         utf8_bytes = "远程桌面服务已启动".encode("utf-8")
         self.assertIn("远程桌面服务已启动", rdp._decode_cmd_bytes(utf8_bytes))
+        utf16_bytes = "Remote Desktop Services".encode("utf-16")
+        self.assertIn("Remote Desktop Services", rdp._decode_cmd_bytes(utf16_bytes))
+
+    def test_decode_cmd_bytes_cjk_all_locales(self) -> None:
+        samples = [
+            ("cp950", "電腦原則更新已成功完成。"),
+            ("cp932", "コンピューター ポリシーの更新が正常に完了しました。"),
+            ("cp949", "컴퓨터 정책 업데이트를 완료했습니다."),
+            ("gb18030", "计算机策略更新成功完成。"),
+        ]
+        for cp, text in samples:
+            with patch("rdp_manager._get_windows_codepages", return_value=[cp]):
+                decoded = rdp._decode_cmd_bytes(text.encode(cp))
+                self.assertEqual(decoded, text, f"{cp} 解码失败")
 
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)
@@ -548,6 +562,20 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
         self.assertIn("计算机策略更新成功完成", rdp._decode_cmd_bytes(gbk_bytes))
         utf8_bytes = "远程桌面服务已启动".encode("utf-8")
         self.assertIn("远程桌面服务已启动", rdp._decode_cmd_bytes(utf8_bytes))
+        utf16_bytes = "Remote Desktop Services".encode("utf-16")
+        self.assertIn("Remote Desktop Services", rdp._decode_cmd_bytes(utf16_bytes))
+
+    def test_decode_cmd_bytes_cjk_all_locales(self) -> None:
+        samples = [
+            ("cp950", "電腦原則更新已成功完成。"),
+            ("cp932", "コンピューター ポリシーの更新が正常に完了しました。"),
+            ("cp949", "컴퓨터 정책 업데이트를 완료했습니다."),
+            ("gb18030", "计算机策略更新成功完成。"),
+        ]
+        for cp, text in samples:
+            with patch("rdp_manager._get_windows_codepages", return_value=[cp]):
+                decoded = rdp._decode_cmd_bytes(text.encode(cp))
+                self.assertEqual(decoded, text, f"{cp} 解码失败")
 
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager.is_admin", return_value=True)

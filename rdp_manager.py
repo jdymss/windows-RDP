@@ -140,17 +140,66 @@ def validate_port(port_text: str) -> tuple[bool, Optional[int], str]:
     return True, port, warning
 
 
+def _get_windows_codepages() -> list[str]:
+    """通过 Win32 API 获取当前 Windows 系统的真实 OEM 与 ANSI 代码页（兼容简/繁/日/韩/英等所有版本）。"""
+    if not is_windows():
+        return []
+    pages: list[str] = []
+    try:
+        kernel32 = ctypes.windll.kernel32
+        for fn_name in ("GetOEMCP", "GetACP"):
+            fn = getattr(kernel32, fn_name, None)
+            if fn is not None:
+                cp = int(fn())
+                if cp > 0:
+                    name = f"cp{cp}"
+                    if name not in pages:
+                        pages.append(name)
+    except Exception:
+        pass
+    return pages
+
+
 def _decode_cmd_bytes(raw: bytes) -> str:
-    """智能解码系统命令输出：优先严格 UTF-8，回退 Windows 中文 GBK/CP936。"""
+    """
+    智能解码系统命令输出，兼容简体中文、繁体中文、日文、韩文、英文等所有 Windows 版本：
+    1. 识别 UTF-8 / UTF-16 BOM；
+    2. 尝试严格 UTF-8；
+    3. 优先使用系统真实 GetOEMCP / GetACP 代码页（避免 CJK 编码重叠误解）；
+    4. 回退常见多语言代码页。
+    """
     if not raw:
         return ""
-    for enc in ("utf-8", "gbk", "cp936", locale.getpreferredencoding(False)):
-        if not enc:
+
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return raw.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
+    if raw.startswith(b"\xef\xbb\xbf"):
+        try:
+            return raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            pass
+
+    candidates: list[str] = ["utf-8"]
+    candidates.extend(_get_windows_codepages())
+    pref = locale.getpreferredencoding(False)
+    if pref:
+        candidates.append(pref)
+    candidates.extend(["gb18030", "big5", "cp932", "cp949", "cp1252"])
+
+    seen: set[str] = set()
+    for enc in candidates:
+        norm = enc.lower()
+        if norm in seen:
             continue
+        seen.add(norm)
         try:
             return raw.decode(enc)
-        except UnicodeDecodeError:
+        except (UnicodeDecodeError, LookupError):
             continue
+
     return raw.decode("utf-8", errors="replace")
 
 
