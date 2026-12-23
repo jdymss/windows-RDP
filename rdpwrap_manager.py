@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.request
 import zipfile
@@ -39,8 +40,15 @@ RDPWRAP_RELEASE_ZIP_URL = (
 )
 RDPWRAP_INI_URLS = (
     "https://raw.githubusercontent.com/sebaxakerhtc/rdpwrap.ini/master/rdpwrap.ini",
+    "https://cdn.jsdelivr.net/gh/sebaxakerhtc/rdpwrap.ini@master/rdpwrap.ini",
     "https://ghfast.top/https://raw.githubusercontent.com/sebaxakerhtc/rdpwrap.ini/master/rdpwrap.ini",
 )
+
+
+def _resolve_bundled_file(rel_path: str) -> str:
+    """解析内置资源路径（兼容源码与 PyInstaller 单文件解包目录）。"""
+    base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_dir, rel_path)
 
 
 @dataclass
@@ -249,6 +257,16 @@ def update_rdpwrap_ini(
             last_err = str(exc)
 
     if ini_data is None:
+        bundled_ini = _resolve_bundled_file(os.path.join("assets", "rdpwrap.ini"))
+        if os.path.exists(bundled_ini):
+            with open(bundled_ini, "rb") as f:
+                bundled_bytes = f.read()
+            if b"[Main]" in bundled_bytes and len(bundled_bytes) > 1024:
+                ini_data = bundled_bytes
+                used_url = "程序内置离线版 (assets/rdpwrap.ini)"
+                _log(f"在线下载不可用（{last_err}），已自动切换为程序内置最新版 rdpwrap.ini。")
+
+    if ini_data is None:
         return rdp.ActionResult(False, f"下载最新 rdpwrap.ini 失败：{last_err}")
 
     ini_path = os.path.join(install_dir, "rdpwrap.ini")
@@ -298,16 +316,32 @@ def install_rdpwrap(
     dll_file = os.path.join(install_dir, "rdpwrap.dll")
 
     if not (os.path.exists(inst_exe) and os.path.exists(dll_file)):
-        _log(f"正在下载官方 RDPWrap v1.6.2：{RDPWRAP_RELEASE_ZIP_URL}")
+        local_zip = os.path.join(
+            os.path.dirname(os.path.abspath(sys.argv[0])), "RDPWrap-v1.6.2.zip"
+        )
+        zip_bytes: Optional[bytes] = None
+        if os.path.exists(local_zip):
+            _log(f"检测到本地离线安装包：{local_zip}")
+            with open(local_zip, "rb") as f:
+                zip_bytes = f.read()
+        else:
+            _log(f"正在下载官方 RDPWrap v1.6.2：{RDPWRAP_RELEASE_ZIP_URL}")
+            try:
+                zip_bytes = _download_bytes(RDPWRAP_RELEASE_ZIP_URL, timeout=40)
+            except Exception as exc:
+                return rdp.ActionResult(
+                    False,
+                    f"下载 RDPWrap-v1.6.2.zip 失败（若为内网离线环境，可将 RDPWrap-v1.6.2.zip 放到本程序同目录后重试）：{exc}",
+                )
+
         try:
-            zip_bytes = _download_bytes(RDPWRAP_RELEASE_ZIP_URL, timeout=40)
             with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
                 zf.extractall(install_dir)
             _log(f"已解压 RDP Wrapper 到 {install_dir}")
         except Exception as exc:
             return rdp.ActionResult(
                 False,
-                f"下载或解压 RDPWrap-v1.6.2.zip 失败（若被杀软拦截请临时放行）：{exc}",
+                f"解压 RDPWrap-v1.6.2.zip 失败（若被杀软拦截请临时放行）：{exc}",
             )
 
     if not os.path.exists(inst_exe):

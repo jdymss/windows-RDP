@@ -33,7 +33,7 @@ python -m PyInstaller ^
     --windowed ^
     --uac-admin ^
     --icon "assets\app.ico" ^
-    --add-data "assets\app.ico;assets" ^
+    --add-data "assets;assets" ^
     --name "NovaRDP" ^
     app.py
 

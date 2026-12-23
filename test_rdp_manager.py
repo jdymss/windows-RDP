@@ -413,6 +413,33 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
                 r"%SystemRoot%\System32\termsrv.dll",
             )
 
+    def test_decode_cmd_bytes_gbk_and_utf8(self) -> None:
+        gbk_bytes = "正在更新策略...\r\n计算机策略更新成功完成。".encode("gbk")
+        self.assertIn("计算机策略更新成功完成", rdp._decode_cmd_bytes(gbk_bytes))
+        utf8_bytes = "远程桌面服务已启动".encode("utf-8")
+        self.assertIn("远程桌面服务已启动", rdp._decode_cmd_bytes(utf8_bytes))
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdpwrap_manager._download_bytes", side_effect=OSError("getaddrinfo failed"))
+    @patch("rdp_manager._run_cmd")
+    @patch("rdp_manager.restart_termservice", return_value=rdp.ActionResult(True, "OK", "Restarted"))
+    @patch("rdpwrap_manager.time.sleep", return_value=None)
+    def test_update_rdpwrap_ini_offline_fallback(
+        self,
+        _mock_sleep,
+        _mock_restart,
+        mock_cmd,
+        _mock_dl,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res = rdpwrap.update_rdpwrap_ini(install_dir=tmpdir)
+            self.assertTrue(res.success, res.message)
+            self.assertTrue(os.path.exists(os.path.join(tmpdir, "rdpwrap.ini")))
+
     @patch("rdp_manager.is_windows", return_value=True)
     @patch("rdp_manager._run_cmd")
     def test_is_firewall_enabled_netsh_fallback(self, mock_cmd, _mock_win) -> None:
@@ -493,6 +520,33 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
                 "ServiceDll",
                 r"%SystemRoot%\System32\termsrv.dll",
             )
+
+    def test_decode_cmd_bytes_gbk_and_utf8(self) -> None:
+        gbk_bytes = "正在更新策略...\r\n计算机策略更新成功完成。".encode("gbk")
+        self.assertIn("计算机策略更新成功完成", rdp._decode_cmd_bytes(gbk_bytes))
+        utf8_bytes = "远程桌面服务已启动".encode("utf-8")
+        self.assertIn("远程桌面服务已启动", rdp._decode_cmd_bytes(utf8_bytes))
+
+    @patch("rdp_manager.is_windows", return_value=True)
+    @patch("rdp_manager.is_admin", return_value=True)
+    @patch("rdpwrap_manager._download_bytes", side_effect=OSError("getaddrinfo failed"))
+    @patch("rdp_manager._run_cmd")
+    @patch("rdp_manager.restart_termservice", return_value=rdp.ActionResult(True, "OK", "Restarted"))
+    @patch("rdpwrap_manager.time.sleep", return_value=None)
+    def test_update_rdpwrap_ini_offline_fallback(
+        self,
+        _mock_sleep,
+        _mock_restart,
+        mock_cmd,
+        _mock_dl,
+        _mock_admin,
+        _mock_win,
+    ) -> None:
+        mock_cmd.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res = rdpwrap.update_rdpwrap_ini(install_dir=tmpdir)
+            self.assertTrue(res.success, res.message)
+            self.assertTrue(os.path.exists(os.path.join(tmpdir, "rdpwrap.ini")))
 
 
 if __name__ == "__main__":

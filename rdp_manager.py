@@ -8,6 +8,7 @@ Windows 远程桌面（RDP）检测、开关控制与端口修改核心模块。
 from __future__ import annotations
 
 import ctypes
+import locale
 import os
 import re
 import socket
@@ -139,25 +140,43 @@ def validate_port(port_text: str) -> tuple[bool, Optional[int], str]:
     return True, port, warning
 
 
+def _decode_cmd_bytes(raw: bytes) -> str:
+    """智能解码系统命令输出：优先严格 UTF-8，回退 Windows 中文 GBK/CP936。"""
+    if not raw:
+        return ""
+    for enc in ("utf-8", "gbk", "cp936", locale.getpreferredencoding(False)):
+        if not enc:
+            continue
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
 def _run_cmd(
     args: list[str],
     timeout: int = 15,
     input_text: Optional[str] = None,
 ) -> subprocess.CompletedProcess[str]:
-    """执行系统命令，隐藏 Windows 控制台黑框并统一编码处理。"""
+    """执行系统命令，隐藏 Windows 控制台黑框并自动兼容 UTF-8/GBK 输出。"""
     creationflags = 0
     if is_windows():
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
-    return subprocess.run(
+    raw_input = input_text.encode("utf-8") if input_text is not None else None
+    proc = subprocess.run(
         args,
-        input=input_text,
+        input=raw_input,
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         timeout=timeout,
         creationflags=creationflags,
+    )
+    return subprocess.CompletedProcess(
+        args=proc.args,
+        returncode=proc.returncode,
+        stdout=_decode_cmd_bytes(proc.stdout or b""),
+        stderr=_decode_cmd_bytes(proc.stderr or b""),
     )
 
 
