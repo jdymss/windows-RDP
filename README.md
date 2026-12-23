@@ -29,7 +29,7 @@
   - 关闭远程桌面、切换 NLA、重启 RDP 服务
 - **RDP Wrapper 多用户并发与家庭版支持（融合 `stascorp/rdpwrap`）**：
   - 实时检测 `ServiceDll` 接管状态、`termsrv.dll` 精确版本号与 `rdpwrap.ini` 适配情况
-  - 一键下载安装官方 `RDPWrap-v1.6.2` 并自动拉取社区最新 `rdpwrap.ini`（内网离线自动回退程序内置最新版）
+  - 一键下载安装官方 `RDPWrap-v1.6.2`（支持识别同目录离线包 `RDPWrap-v1.6.2.zip`）并自动拉取社区最新 `rdpwrap.ini`（内网离线自动回退程序内置最新版）
   - **自动适配 TermService 版本**：若系统更新后 `rdpwrap.ini` 暂未收录当前 `termsrv.dll` 版本，可自动基于同分支最接近版本生成适配配置并重启生效
   - 一键切换多用户 / 同账号并发远程会话（`fSingleSessionPerUser = 0`）
   - 一键卸载并还原系统原生 `termsrv.dll`，支持联动 `RDPCheck.exe` 进行本地测试
@@ -46,7 +46,7 @@
   - **本机连接画面测试**：一键拉起系统 `mstsc.exe` 连接本机（默认提供 `127.0.0.2:<端口>` 以绕过同机 `127.0.0.1` 回环限制，也可选本机局域网 IP），直观验证远程桌面登录/连接画面
 - **简洁自适应界面**：
   - 自适应小屏幕分辨率与高 DPI 缩放，支持鼠标滚轮滚动
-  - 检测与操作日志默认隐藏，点击顶部 **“查看日志”** 按需展开；内置自定义程序图标与 **“关于”** 窗口
+  - 检测与操作日志默认隐藏，点击顶部 **“查看日志”** 按需展开（自动兼容 `UTF-8 / GBK / CP936` 中文命令输出无乱码）；内置自定义程序图标与 **“关于”** 窗口
 
 ## 文件说明
 
@@ -55,7 +55,9 @@
 - `rdpwrap_manager.py`：RDP Wrapper（`stascorp/rdpwrap`）集成管理模块
 - `version.py`：软件版本与开源元数据
 - `assets/app.ico`：多尺寸程序与窗口图标
+- `assets/rdpwrap.ini`：内置最新社区版 RDP Wrapper 适配配置（用于内网离线更新）
 - `assets/novardp-preview.png`：软件界面预览图
+- `.github/dependabot.yml`：GitHub Actions 依赖自动安全更新配置
 - `test_rdp_manager.py`：核心逻辑单元测试
 - `启动工具.bat`：Windows 下双击直接运行工具
 - `build_exe.bat`：Windows 下使用 PyInstaller 一键编译为单文件 `NovaRDP.exe`（带 `--uac-admin` 管理员权限清单）
