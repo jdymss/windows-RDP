@@ -499,10 +499,15 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             ini_path = os.path.join(tmpdir, "rdpwrap.ini")
             with open(ini_path, "w", encoding="utf-8") as f:
-                f.write("[Main]\nUpdated=2026-01-01\n[10.0.19041.3636]\nSingleUserPatch.x64=1\nSingleUserOffset.x64=1234\n")
+                f.write(
+                    "[Main]\nUpdated=2026-01-01\n"
+                    "[10.0.19041.3636]\nSingleUserPatch.x64=1\nSingleUserOffset.x64=1234\n"
+                    "[10.0.19041.3636-SLInit]\nbInitialized.x64=ABCD\n"
+                )
             res = rdpwrap.auto_adapt_termsrv_version(install_dir=tmpdir, termsrv_version="10.0.19041.9999")
             self.assertTrue(res.success, res.message)
             self.assertTrue(rdpwrap.check_ini_supports_version(ini_path, "10.0.19041.9999"))
+            self.assertTrue(rdpwrap.check_ini_supports_version(ini_path, "10.0.19041.9999-SLInit"))
             self.assertTrue(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.9999"))
             self.assertFalse(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.3636"))
 
@@ -673,10 +678,15 @@ class TestRdpWrapAndForceFirewallOff(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             ini_path = os.path.join(tmpdir, "rdpwrap.ini")
             with open(ini_path, "w", encoding="utf-8") as f:
-                f.write("[Main]\nUpdated=2026-01-01\n[10.0.19041.3636]\nSingleUserPatch.x64=1\nSingleUserOffset.x64=1234\n")
+                f.write(
+                    "[Main]\nUpdated=2026-01-01\n"
+                    "[10.0.19041.3636]\nSingleUserPatch.x64=1\nSingleUserOffset.x64=1234\n"
+                    "[10.0.19041.3636-SLInit]\nbInitialized.x64=ABCD\n"
+                )
             res = rdpwrap.auto_adapt_termsrv_version(install_dir=tmpdir, termsrv_version="10.0.19041.9999")
             self.assertTrue(res.success, res.message)
             self.assertTrue(rdpwrap.check_ini_supports_version(ini_path, "10.0.19041.9999"))
+            self.assertTrue(rdpwrap.check_ini_supports_version(ini_path, "10.0.19041.9999-SLInit"))
             self.assertTrue(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.9999"))
             self.assertFalse(rdpwrap.is_version_auto_adapted(ini_path, "10.0.19041.3636"))
 

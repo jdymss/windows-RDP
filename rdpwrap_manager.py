@@ -175,6 +175,24 @@ def _parse_version_tuple(ver: str) -> Optional[tuple[int, int, int, int]]:
     return tuple(int(g) for g in m.groups())  # type: ignore[return-value]
 
 
+def _extract_ini_section(content: str, section_name: str) -> Optional[str]:
+    """提取 rdpwrap.ini 中指定节（如 10.0.17763.9376-SLInit）的正文内容。"""
+    target_header = f"[{section_name}]"
+    lines: list[str] = []
+    in_sec = False
+    for raw_line in content.splitlines():
+        stripped = raw_line.strip()
+        if stripped == target_header:
+            in_sec = True
+            continue
+        if in_sec:
+            if stripped.startswith("[") and stripped.endswith("]"):
+                break
+            lines.append(raw_line)
+    body = "\n".join(lines).strip()
+    return body if (in_sec and body) else None
+
+
 def find_closest_version_section(content: str, target_version: str) -> Optional[tuple[str, str]]:
     """
     在 rdpwrap.ini 内容中查找与目标 termsrv.dll 版本最接近的适配配置段。
@@ -267,32 +285,50 @@ def auto_adapt_termsrv_version(
     with open(ini_path, "r", encoding="utf-8", errors="ignore") as f:
         content = f.read()
 
-    if check_ini_supports_version(ini_path, ver) is True:
-        return rdp.ActionResult(True, f"当前系统版本 {ver} 已在 rdpwrap.ini 中适配，无需重复添加。")
+    has_main = check_ini_supports_version(ini_path, ver) is True
+    has_slinit = check_ini_supports_version(ini_path, f"{ver}-SLInit") is True
+    if has_main and has_slinit:
+        return rdp.ActionResult(True, f"当前系统版本 {ver}（含 SLInit）已在 rdpwrap.ini 中适配，无需重复添加。")
 
     matched = find_closest_version_section(content, ver)
     if matched is None:
         return rdp.ActionResult(False, f"未能找到与 {ver} 相近的基准配置段，请先更新最新版 rdpwrap.ini。")
 
     base_ver, base_body = matched
-    _log(f"未找到精确版本 [{ver}]，正在基于最接近版本 [{base_ver}] 生成自动适配段...")
+    base_slinit_body = _extract_ini_section(content, f"{base_ver}-SLInit")
+    _log(f"正在基于最接近版本 [{base_ver}] 生成 [{ver}] 与 [{ver}-SLInit] 适配段...")
 
     shutil.copy2(ini_path, ini_path + ".bak")
     rdp._run_cmd(["net", "stop", "TermService", "/y"], timeout=25)
     time.sleep(0.6)
 
-    new_section = (
-        f"\n; Auto-adapted by NovaRDP from [{base_ver}]\n"
-        f"[{ver}]\n"
-        f"{base_body}\n"
-    )
-    with open(ini_path, "a", encoding="utf-8") as f:
-        f.write(new_section)
+    append_chunks: list[str] = []
+    if not has_main:
+        append_chunks.append(
+            f"\r\n; Auto-adapted by NovaRDP from [{base_ver}]\r\n"
+            f"[{ver}]\r\n"
+            + base_body.replace("\r\n", "\n").replace("\n", "\r\n")
+            + "\r\n"
+        )
+    if not has_slinit and base_slinit_body:
+        append_chunks.append(
+            f"\r\n; Auto-adapted by NovaRDP from [{base_ver}-SLInit]\r\n"
+            f"[{ver}-SLInit]\r\n"
+            + base_slinit_body.replace("\r\n", "\n").replace("\n", "\r\n")
+            + "\r\n"
+        )
 
+    if append_chunks:
+        with open(ini_path, "ab") as f:
+            f.write("".join(append_chunks).encode("utf-8"))
+
+    inst_exe = os.path.join(install_dir, "RDPWInst.exe")
+    if os.path.exists(inst_exe):
+        rdp._run_cmd([inst_exe, "-r"], timeout=30)
     svc_res = rdp.restart_termservice(log_cb=log_cb)
     return rdp.ActionResult(
         True,
-        f"已自动适配 TermService 版本 {ver}（参考基准：[{base_ver}]）！",
+        f"已自动适配 TermService 版本 {ver}（含 SLInit，参考基准：[{base_ver}]）！",
         svc_res.details,
     )
 
@@ -530,7 +566,17 @@ def install_rdpwrap(
     # 开启多会话并发
     set_multi_session_enabled(True)
 
-    # 拉取最新 ini 以适配新版本 Windows
+    # 若当前 rdpwrap.ini 已官方精确适配本机版本，则保留不覆盖；否则拉取最新 ini 并适配
+    cur_st = detect_rdpwrap_status(install_dir)
+    if cur_st.ini_supported is True and not cur_st.ini_auto_adapted:
+        rdp._run_cmd([inst_exe, "-r"], timeout=30)
+        rdp.ensure_rdp_services_running(log_cb=log_cb)
+        return rdp.ActionResult(
+            True,
+            f"RDP Wrapper 安装完成！当前系统版本 {cur_st.termsrv_version} 已适配。",
+            f"安装目录：{install_dir}",
+        )
+
     ini_res = update_rdpwrap_ini(install_dir=install_dir, log_cb=log_cb)
     return rdp.ActionResult(
         True,
